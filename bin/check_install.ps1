@@ -258,7 +258,7 @@ function Invoke-OsInstallKey {
     param([string]$Key)
     switch ("$($script:PkgMgr):$Key") {
         "winget:python3" {
-            & winget install --id Python.Python.3.12 -e --source winget
+            & winget install --id Python.Python.3.12 -e --source winget | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "winget:vcredist" {
@@ -266,35 +266,35 @@ function Invoke-OsInstallKey {
             if ($script:Arch -eq "arm64") {
                 $vcId = "Microsoft.VCRedist.2015+.arm64"
             }
-            & winget install --id $vcId -e --source winget
+            & winget install --id $vcId -e --source winget | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "winget:git" {
-            & winget install --id Git.Git -e --source winget
+            & winget install --id Git.Git -e --source winget | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "choco:python3" {
-            & choco install python312 -y
+            & choco install python312 -y | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "choco:vcredist" {
-            & choco install vcredist140 -y
+            & choco install vcredist140 -y | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "choco:git" {
-            & choco install git -y
+            & choco install git -y | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "scoop:python3" {
-            & scoop install python
+            & scoop install python | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "scoop:vcredist" {
-            & scoop install vcredist2022
+            & scoop install vcredist2022 | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         "scoop:git" {
-            & scoop install git
+            & scoop install git | Out-Host
             return ($LASTEXITCODE -eq 0)
         }
         default {
@@ -315,7 +315,8 @@ function Test-PythonCandidate {
         return $null
     }
     try {
-        $probeCode = 'import sys; print("%d.%d.%d|%s" % (sys.version_info[0], sys.version_info[1], sys.version_info[2], sys.executable)); sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+        # Avoid embedded double quotes because Windows PowerShell 5.1 strips them from native args.
+        $probeCode = "import sys; print('{0}.{1}.{2}|{3}'.format(sys.version_info[0], sys.version_info[1], sys.version_info[2], sys.executable)); sys.exit(0 if sys.version_info >= (3, 11) else 1)"
         $allArgs = @()
         if ($null -ne $ExtraArgs -and $ExtraArgs.Count -gt 0) {
             $allArgs += $ExtraArgs
@@ -396,6 +397,51 @@ function Find-Python3 {
         }
     }
 
+    # Finally scan standard Windows Python install locations in case PATH has not refreshed yet
+    $stdPaths = @()
+    if (-not [string]::IsNullOrEmpty($env:LOCALAPPDATA)) {
+        $pyLauncher = Join-Path $env:LOCALAPPDATA "Programs\Python\Launcher\py.exe"
+        if (Test-Path $pyLauncher) {
+            foreach ($flag in @("-3.14", "-3.13", "-3.12", "-3.11", "-3")) {
+                $res = Test-PythonCandidate -Exe $pyLauncher -ExtraArgs @($flag)
+                if ($null -ne $res) {
+                    if ($res.Ok) {
+                        $script:PythonExe = $res.Executable
+                        $script:PythonArgs = @()
+                        $script:PythonVer = $res.Version
+                        return $true
+                    }
+                    if ($null -eq $fallback) {
+                        $fallback = $res
+                    }
+                }
+            }
+        }
+        $localRoot = Join-Path $env:LOCALAPPDATA "Programs\Python"
+        if (Test-Path $localRoot) {
+            $stdPaths += @(Get-ChildItem -Path $localRoot -Filter "Python3*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "python.exe" })
+        }
+    }
+    if (-not [string]::IsNullOrEmpty($env:ProgramFiles)) {
+        $stdPaths += @(Get-ChildItem -Path $env:ProgramFiles -Filter "Python3*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "python.exe" })
+    }
+    foreach ($candidate in $stdPaths) {
+        if (Test-Path $candidate) {
+            $res = Test-PythonCandidate -Exe $candidate -ExtraArgs @()
+            if ($null -ne $res) {
+                if ($res.Ok) {
+                    $script:PythonExe = $res.Executable
+                    $script:PythonArgs = @()
+                    $script:PythonVer = $res.Version
+                    return $true
+                }
+                if ($null -eq $fallback) {
+                    $fallback = $res
+                }
+            }
+        }
+    }
+
     if ($null -ne $fallback) {
         $script:PythonExe = $fallback.Executable
         $script:PythonVer = $fallback.Version
@@ -429,8 +475,8 @@ function Invoke-Checks {
     Write-InfoItem "Repository: $RepoRoot"
     $osVer = [System.Environment]::OSVersion.VersionString
     Write-InfoItem "OS: $osVer ($($script:Arch))"
-    $psEdition = if ($PSVersionTable.ContainsKey("PSEdition")) { $PSVersionTable.PSEdition } else { "Desktop" }
-    Write-InfoItem "PowerShell: $($PSVersionTable.PSVersion) ($psEdition)"
+    $editionLabel = if ($PSVersionTable.ContainsKey("PSEdition")) { $PSVersionTable.PSEdition } else { "Desktop" }
+    Write-InfoItem "PowerShell: $($PSVersionTable.PSVersion) ($editionLabel)"
     $execPol = Get-ExecutionPolicy
     Write-InfoItem "ExecutionPolicy: $execPol"
     if (-not [string]::IsNullOrEmpty($script:PkgMgr)) {
