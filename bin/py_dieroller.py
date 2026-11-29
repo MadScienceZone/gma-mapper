@@ -19,6 +19,17 @@ def _repo_venv_python(repo_root: Path) -> Path:
     return repo_root / ".venv" / "bin" / "python"
 
 
+def _in_repo_venv(repo_root: Path) -> bool:
+    """Return True if already running inside the repo's ``.venv``.
+
+    Compare ``sys.prefix`` rather than ``Path(sys.executable).resolve()``:
+    on Linux/macOS ``.venv/bin/python`` is a symlink to the system binary,
+    so resolving both executables makes them appear identical and skips
+    delegation.
+    """
+    return Path(sys.prefix).resolve() == (repo_root / ".venv").resolve()
+
+
 def main() -> int:
     """Invoke ``py_dieroller.__main__.main()`` via repo ``.venv`` or local ``src/``."""
     script_path = Path(__file__).resolve()
@@ -27,12 +38,15 @@ def main() -> int:
 
     if (
         venv_py.is_file()
-        and Path(sys.executable).resolve() != venv_py.resolve()
+        and not _in_repo_venv(repo_root)
         and os.environ.get("_GMA_PY_DIEROLLER_REEXEC") != "1"
     ):
         env = dict(os.environ)
         env["_GMA_PY_DIEROLLER_REEXEC"] = "1"
-        return subprocess.call([str(venv_py), str(script_path), *sys.argv[1:]], env=env)
+        argv = [str(venv_py), str(script_path), *sys.argv[1:]]
+        if sys.platform != "win32":
+            os.execve(str(venv_py), argv, env)
+        return subprocess.call(argv, env=env)
 
     bin_dir = script_path.parent
     src_path = (repo_root / "src").resolve()

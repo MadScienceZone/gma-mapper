@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -249,6 +250,75 @@ class TestPyDieRollerCore(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("py-dieroller", proc.stdout)
+
+    def test_bin_launchers_detect_repo_venv_via_prefix(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_root = Path(tmpdir)
+            fake_venv = fake_root / ".venv"
+            fake_venv.mkdir()
+            for name in ("py_mapper.py", "py_dieroller.py"):
+                spec = importlib.util.spec_from_file_location(
+                    f"_test_launcher_{name[:-3]}", repo_root / "bin" / name
+                )
+                assert spec is not None and spec.loader is not None
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                with mock.patch.object(sys, "prefix", str(fake_venv)):
+                    self.assertTrue(mod._in_repo_venv(fake_root))
+                with mock.patch.object(sys, "prefix", str(fake_root / "other-prefix")):
+                    self.assertFalse(mod._in_repo_venv(fake_root))
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX shell script check")
+    def test_check_install_shell_script_help_and_readonly_check(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        script = repo_root / "bin" / "check_install.sh"
+        self.assertTrue(script.is_file())
+
+        help_proc = subprocess.run(
+            ["bash", str(script), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_proc.returncode, 0, msg=help_proc.stderr)
+        self.assertIn("--install", help_proc.stdout)
+
+        check_proc = subprocess.run(
+            ["bash", str(script), "--no-color"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertIn("Platform & Display Environment", check_proc.stdout)
+        self.assertIn("Summary", check_proc.stdout)
+        self.assertEqual(check_proc.returncode, 0, msg=check_proc.stdout + check_proc.stderr)
+
+    def test_check_install_windows_powershell_script_integrity(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        script = repo_root / "bin" / "check_install.ps1"
+        self.assertTrue(script.is_file())
+        content = script.read_text(encoding="ascii")
+        # Ensure pure ASCII (avoids PowerShell 5.1 UTF-8 BOM issues) and core flags exist.
+        for flag in ("$Install", "$Sftp", "$Dev", "$All", "$NoColor", "$Help"):
+            self.assertIn(flag, content)
+        if sys.platform == "win32":
+            proc = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(script),
+                    "-Help",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("-Install", proc.stdout)
 
 
 @unittest.skipUnless(QT_AVAILABLE, "PySide6 required for py_dieroller UI tests")

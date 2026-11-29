@@ -30,6 +30,29 @@ Or if you already have the repository cloned locally, change into the project ro
 cd c:\Users\mbutry\Documents\GMA\gma-mapper
 ```
 
+### On Windows (Automated Check & Guided Setup):
+Run the PowerShell dependency checker to verify Python 3.11+, `venv`/`ensurepip`, Visual C++ Redistributable, `.venv` packages, and entry points (read-only by default):
+```powershell
+.\bin\check_install.ps1
+```
+To include optional SFTP and dev/test tools, or let the script guide you through installing missing dependencies:
+```powershell
+.\bin\check_install.ps1 -All
+.\bin\check_install.ps1 -Install -All
+```
+*(If PowerShell blocks script execution, run `powershell -ExecutionPolicy Bypass -File .\bin\check_install.ps1`.)*
+
+### On Linux / macOS (Automated Check & Guided Setup):
+You can run the bundled shell checker to verify Python 3.11+, `venv`/`ensurepip`, native Qt 6 libraries, `.venv` packages, and launcher permissions (read-only by default):
+```bash
+./bin/check_install.sh
+```
+To include optional SFTP and dev/test tools, or let the script guide you through installing missing dependencies:
+```bash
+./bin/check_install.sh --all
+./bin/check_install.sh --install --all
+```
+
 ---
 
 ## 3. Create the Virtual Environment
