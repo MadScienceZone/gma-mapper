@@ -25,7 +25,9 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
+from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -687,4 +689,37 @@ def parse_rfc3339_seconds(ts: str) -> float:
         return 0.0
     frac_sec = int(frac) / (10 ** len(frac)) if frac else 0.0
     return dt.timestamp() + frac_sec
+
+
+def configure_linux_qt_platform(
+    env: MutableMapping[str, str] | None = None,
+    argv: Sequence[str] | None = None,
+    platform_name: str | None = None,
+) -> str | None:
+    """Prefer XWayland (``xcb``) with Wayland fallback on Linux Wayland desktops.
+
+    Qt 6 ``QDockWidget`` undocking/dragging and saved floating window positions
+    rely on X11-style pointer grabs and global coordinates that Wayland blocks,
+    trapping floating docks inside the main window. Setting
+    ``QT_QPA_PLATFORM="xcb;wayland"`` when both a Wayland session and an X11
+    ``DISPLAY`` are present uses XWayland when available while falling back to
+    native Wayland if XCB libraries are missing. Existing ``QT_QPA_PLATFORM``
+    values and explicit ``-platform`` CLI arguments are always preserved.
+    """
+    target_platform = sys.platform if platform_name is None else platform_name
+    if not target_platform.startswith("linux"):
+        return None
+    target_env = os.environ if env is None else env
+    if target_env.get("QT_QPA_PLATFORM"):
+        return None
+    target_argv = sys.argv if argv is None else argv
+    if any(arg == "-platform" or arg.startswith("-platform=") for arg in target_argv):
+        return None
+    is_wayland = bool(target_env.get("WAYLAND_DISPLAY")) or (
+        target_env.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+    )
+    if is_wayland and target_env.get("DISPLAY"):
+        target_env["QT_QPA_PLATFORM"] = "xcb;wayland"
+        return "xcb;wayland"
+    return None
 

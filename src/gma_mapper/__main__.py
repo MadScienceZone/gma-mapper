@@ -24,6 +24,7 @@ from gma_mapper.core.profile import (
     empty_server_profile,
     list_server_names,
 )
+from gma_mapper.core.util import configure_linux_qt_platform
 
 
 @dataclass
@@ -261,6 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from gma_mapper.ui.main_window import GMAMapperMainWindow
 
+    configure_linux_qt_platform()
     app = QApplication(sys.argv)
     win = GMAMapperMainWindow(prefs=prefs, prefs_path=prefs_file)
     win.show()

@@ -6,6 +6,7 @@ import pathlib
 import unittest
 
 from gma_mapper.core.util import (
+    configure_linux_qt_platform,
     dassign,
     dassigndef,
     is_git,
@@ -92,6 +93,55 @@ class TestUtil(unittest.TestCase):
             dassigndef(d, ("a", 10), ("nested c", 99), ("missing", "default")),
             [1, 99, "default"],
         )
+
+    def test_configure_linux_qt_platform(self) -> None:
+        # Wayland + XWayland DISPLAY on Linux prefers xcb with Wayland fallback.
+        env = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        self.assertEqual(
+            configure_linux_qt_platform(env=env, argv=["gma-mapper"], platform_name="linux"),
+            "xcb;wayland",
+        )
+        self.assertEqual(env["QT_QPA_PLATFORM"], "xcb;wayland")
+
+        # XDG_SESSION_TYPE=wayland + DISPLAY also triggers xcb;wayland.
+        env_xdg = {"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":1"}
+        self.assertEqual(
+            configure_linux_qt_platform(env=env_xdg, argv=["py-dieroller"], platform_name="linux"),
+            "xcb;wayland",
+        )
+
+        # Pure Wayland without DISPLAY leaves QT_QPA_PLATFORM unset.
+        env_pure = {"WAYLAND_DISPLAY": "wayland-0"}
+        self.assertIsNone(
+            configure_linux_qt_platform(env=env_pure, argv=["gma-mapper"], platform_name="linux")
+        )
+        self.assertNotIn("QT_QPA_PLATFORM", env_pure)
+
+        # Explicit QT_QPA_PLATFORM env var or -platform CLI flag is preserved.
+        env_explicit = {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "DISPLAY": ":0",
+            "QT_QPA_PLATFORM": "wayland",
+        }
+        self.assertIsNone(
+            configure_linux_qt_platform(env=env_explicit, argv=["gma-mapper"], platform_name="linux")
+        )
+        self.assertEqual(env_explicit["QT_QPA_PLATFORM"], "wayland")
+
+        env_cli = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        self.assertIsNone(
+            configure_linux_qt_platform(
+                env=env_cli, argv=["gma-mapper", "-platform", "wayland"], platform_name="linux"
+            )
+        )
+        self.assertNotIn("QT_QPA_PLATFORM", env_cli)
+
+        # Non-Linux platforms are untouched.
+        env_win = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        self.assertIsNone(
+            configure_linux_qt_platform(env=env_win, argv=["gma-mapper"], platform_name="win32")
+        )
+        self.assertNotIn("QT_QPA_PLATFORM", env_win)
 
 
 if __name__ == "__main__":

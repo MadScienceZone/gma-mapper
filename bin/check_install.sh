@@ -513,7 +513,7 @@ run_checks() {
         fi
 
         local xcb_required="no"
-        if [ "$DISPLAY_BACKEND" = "x11" ]; then
+        if [ "$DISPLAY_BACKEND" = "x11" ] || [ -n "${DISPLAY:-}" ]; then
             xcb_required="yes"
         fi
         check_linux_lib "libxcb-cursor.so.0" "xcb-cursor" "$xcb_required" "Qt XCB cursor plugin"

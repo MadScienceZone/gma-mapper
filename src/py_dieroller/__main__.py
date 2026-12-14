@@ -6,6 +6,7 @@ import argparse
 import sys
 from typing import Sequence
 
+from gma_mapper.core.util import configure_linux_qt_platform
 from py_dieroller.debug import debug as set_debug
 
 
@@ -49,6 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from py_dieroller.app import DieRollerWindow
 
+    configure_linux_qt_platform()
     app = QApplication(sys.argv)
     win = DieRollerWindow(config_file=args.config, font_size=args.font_size)
     win.show()

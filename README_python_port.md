@@ -155,6 +155,7 @@ On Linux / macOS:
 ```bash
 ./bin/py_mapper
 ```
+> **Linux Wayland note:** On Linux Wayland desktops with XWayland (`DISPLAY` set), `gma-mapper` and `py-dieroller` automatically prefer `QT_QPA_PLATFORM="xcb;wayland"` so floating `QDockWidget` panels can move freely across monitors and redock reliably (falling back to native Wayland if XCB libraries are unavailable). To force native Wayland, set `QT_QPA_PLATFORM=wayland`.
 
 ### Listing & Selecting Saved Server Profiles:
 List the saved server profiles from `preferences.json`:
