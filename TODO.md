@@ -55,3 +55,6 @@
 ## 11. Die Roller Tables
 - [x] **Port Legacy Die Roller Tables**: Port legacy die roller table support (`#table` / random lookup tables) to the Python port (`src/gma_mapper` and `src/py_dieroller`).
 
+## 12. Standalone Die Roller Config Directory
+- [ ] **Move `.dieroller` to `~/.gma/dieroller`**: Move standalone `py_dieroller` configuration and presets directory from `~/.dieroller` to `~/.gma/dieroller` (`${HOME}/.gma/dieroller`).
+
