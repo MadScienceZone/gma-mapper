@@ -497,12 +497,41 @@ def build_token_tooltip(mob_data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_ELEVATION_BADGE_COLORS: dict[str, tuple[str, str]] = {
+    "fly": ("deepskyblue", "black"),
+    "climb": ("forestgreen", "white"),
+    "swim": ("teal", "white"),
+    "burrow": ("sienna", "white"),
+}
+
+
+def elevation_badge_style(mob_data: dict[str, Any]) -> tuple[str, str, str] | None:
+    """Return ``(elev_text, bg_hex, fg_hex)`` for the legacy top-right elevation box, or ``None`` if ground level."""
+    elev = int(mob_data.get("Elev", 0) or 0)
+    if elev == 0:
+        return None
+    mmode = from_enum("MoveMode", int(mob_data.get("MoveMode", 0) or 0))
+    bg_name, fg_name = _ELEVATION_BADGE_COLORS.get(mmode, ("black", "white"))
+    return (str(elev), color_to_hex(bg_name), color_to_hex(fg_name))
+
+
+def elevation_badge_font_size(size_code: str) -> int:
+    """Return bold font point size matching ``FontBySize`` in ``bin/mapper.tcl``."""
+    token = re.split(r"[/=]|->", size_code.strip(), maxsplit=1)[0].strip()
+    if token in {"f", "F", "D", "d", "T", "t"}:
+        return 8
+    if token in {"m", "M", "s", "S", "1"}:
+        return 10
+    return 12
+
+
 try:
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import (
         QBrush,
         QColor,
         QFont,
+        QFontMetricsF,
         QPainter,
         QPainterPath,
         QPen,
@@ -1102,8 +1131,10 @@ try:
             # 6. Health bar (left edge)
             self._paint_health_bar(painter, s)
 
-            # 7. Elevation / Movement Mode / Note Tag / Nameplate badge
-            elev = int(self.data.get("Elev", 0) or 0)
+            # 7. Legacy top-right colored elevation box (`MELEV#$id` in bin/mapper.tcl)
+            self._paint_elevation_badge(painter, s)
+
+            # 8. Movement Mode / Note Tag / Nameplate badge
             mmode = from_enum("MoveMode", int(self.data.get("MoveMode", 0) or 0))
             note = str(self.data.get("Note", "") or "")
             mode_icons = {
@@ -1115,8 +1146,6 @@ try:
             mode_tag = mode_icons.get(mmode, "")
             parts = [p for p in (mode_tag, name) if p]
             label = " ".join(parts)
-            if elev != 0:
-                label = f"{label} ({elev:+d}')"
             if label:
                 badge_rect = QRectF(-10, s + 2, s + 20, 16)
                 badge_bg = QColor(darken_color(mob_color_hex, 40))
@@ -1133,6 +1162,22 @@ try:
                 font = QFont("Helvetica", 7, QFont.Weight.Bold)
                 painter.setFont(font)
                 painter.drawText(note_rect, Qt.AlignmentFlag.AlignCenter, note)
+
+        def _paint_elevation_badge(self, painter: QPainter, s: float) -> None:
+            badge = elevation_badge_style(self.data)
+            if badge is None:
+                return
+            elev_text, bg_hex, fg_hex = badge
+            font_pt = elevation_badge_font_size(creature_displayed_size(self.data))
+            elev_font = QFont("Helvetica", font_pt, QFont.Weight.Bold)
+            fm = QFontMetricsF(elev_font)
+            box_w = max(14.0, fm.horizontalAdvance(elev_text) + 6.0)
+            box_h = max(13.0, fm.height() + 2.0)
+            elev_rect = QRectF(s - box_w, 0.0, box_w, box_h)
+            painter.fillRect(elev_rect, QColor(bg_hex))
+            painter.setPen(QColor(fg_hex))
+            painter.setFont(elev_font)
+            painter.drawText(elev_rect, Qt.AlignmentFlag.AlignCenter, elev_text)
 
         def _paint_health_bar(self, painter: QPainter, s: float) -> None:
             sc = self.scene()

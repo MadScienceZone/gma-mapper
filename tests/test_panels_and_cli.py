@@ -22,6 +22,7 @@ from gma_mapper.ui.panels.combat import (
     apply_local_hp_adjustment,
     combatant_state_from_token_data,
     format_hp_summary,
+    update_tag_history,
 )
 
 
@@ -1719,6 +1720,162 @@ class TestPanelsAndCLI(unittest.TestCase):
             self.assertEqual(dr_calls, [("GM", False)])
         finally:
             win.close()
+
+    def test_combat_elevation_and_tag_state_and_history(self) -> None:
+        st_default = combatant_state_from_token_data("c0", {"Name": "Goblin"})
+        self.assertEqual(st_default.elevation, 0)
+        self.assertEqual(st_default.tag, "")
+
+        st_vals = combatant_state_from_token_data(
+            "c1", {"Name": "Wyvern", "Elev": 25, "Note": "Poisoned"}
+        )
+        self.assertEqual(st_vals.elevation, 25)
+        self.assertEqual(st_vals.tag, "Poisoned")
+
+        # update_tag_history preserves order on empty/whitespace, deduplicates MRU, and caps to max_items
+        hist: list[str] = ["Alpha", "Beta"]
+        self.assertEqual(update_tag_history(hist, "   "), ["Alpha", "Beta"])
+        hist = update_tag_history(hist, "Gamma")
+        self.assertEqual(hist, ["Gamma", "Alpha", "Beta"])
+        hist = update_tag_history(hist, "Beta")
+        self.assertEqual(hist, ["Beta", "Gamma", "Alpha"])
+        for i in range(12):
+            hist = update_tag_history(hist, f"Tag{i}", max_items=10)
+        self.assertEqual(len(hist), 10)
+        self.assertEqual(hist[0], "Tag11")
+
+        # Controller PS and OA dispatch sync Elev and Note into combat_panel
+        ctrl = MapperController()
+        ctrl.dispatch_command(
+            "PS",
+            {"ID": "m1", "Name": "Harpy", "Gx": 1.0, "Gy": 1.0, "Elev": 15, "Note": "Flying"},
+        )
+        self.assertEqual(ctrl.combat_panel.combatants["m1"].elevation, 15)
+        self.assertEqual(ctrl.combat_panel.combatants["m1"].tag, "Flying")
+
+        ctrl.dispatch_command("OA", {"ObjID": "m1", "NewAttrs": {"Elev": 30, "Note": "Dazed"}})
+        self.assertEqual(ctrl.combat_panel.combatants["m1"].elevation, 30)
+        self.assertEqual(ctrl.combat_panel.combatants["m1"].tag, "Dazed")
+
+    def test_combat_panel_elevation_and_tag_ui_sync(self) -> None:
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            from PySide6.QtWidgets import QApplication
+            from gma_mapper.ui.main_window import GMAMapperMainWindow
+        except ImportError:
+            self.skipTest("PySide6 not available")
+
+        _app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_home = Path(tmpdir)
+            with patch.object(Path, "home", return_value=tmp_home):
+                win = GMAMapperMainWindow(prefs=default_preferences())
+                try:
+                    oa_calls: list[tuple[str, dict[str, object]]] = []
+                    win.net_client.session.update_obj_attributes = (  # type: ignore[method-assign]
+                        lambda oid, attrs: oa_calls.append((oid, dict(attrs)))
+                    )
+
+                    win.controller.dispatch_command(
+                        "PS",
+                        {
+                            "ID": "p1",
+                            "Name": "Valeros",
+                            "Gx": 1.0,
+                            "Gy": 1.0,
+                            "CreatureType": 1,
+                            "Elev": 10,
+                            "Note": "Hasted",
+                        },
+                    )
+                    win.controller.dispatch_command(
+                        "PS",
+                        {
+                            "ID": "m1",
+                            "Name": "Wyvern",
+                            "Gx": 4.0,
+                            "Gy": 4.0,
+                            "CreatureType": 2,
+                            "Elev": 20,
+                            "Note": "Airborne",
+                        },
+                    )
+
+                    cp = win.controller.combat_panel
+                    self.assertTrue(cp.select_creature("p1"))
+                    self.assertEqual(cp.elev_spin.value(), 10)
+                    self.assertEqual(cp.tag_combo.currentText(), "Hasted")
+
+                    # Switching creatures refreshes widgets without emitting OA updates
+                    self.assertTrue(cp.select_creature("m1"))
+                    self.assertEqual(cp.elev_spin.value(), 20)
+                    self.assertEqual(cp.tag_combo.currentText(), "Airborne")
+                    self.assertEqual(oa_calls, [])
+
+                    # Elevation controls: +5, -5, direct spinbox, Ground
+                    cp.btn_elev_up.click()
+                    self.assertEqual(cp.elev_spin.value(), 25)
+                    self.assertEqual(win.controller.scene.tokens["m1"].data.get("Elev"), 25)
+                    self.assertIn("25 ft", win.controller.scene.tokens["m1"].toolTip())
+                    self.assertEqual(oa_calls[-1], ("m1", {"Elev": 25}))
+
+                    cp.btn_elev_down.click()
+                    self.assertEqual(cp.elev_spin.value(), 20)
+                    self.assertEqual(oa_calls[-1], ("m1", {"Elev": 20}))
+
+                    cp.elev_spin.setValue(-15)
+                    self.assertEqual(cp.combatants["m1"].elevation, -15)
+                    self.assertEqual(win.controller.scene.tokens["m1"].data.get("Elev"), -15)
+                    self.assertEqual(oa_calls[-1], ("m1", {"Elev": -15}))
+
+                    cp.btn_elev_ground.click()
+                    self.assertEqual(cp.elev_spin.value(), 0)
+                    self.assertEqual(cp.combatants["m1"].elevation, 0)
+                    self.assertEqual(oa_calls[-1], ("m1", {"Elev": 0}))
+
+                    # Tag controls: Set, history activation, external context-menu sync, Clear
+                    cp.tag_combo.setEditText("  Marked  ")
+                    cp.btn_tag_set.click()
+                    self.assertEqual(cp.combatants["m1"].tag, "Marked")
+                    self.assertEqual(win.controller.scene.tokens["m1"].data.get("Note"), "Marked")
+                    self.assertIn("Marked", win.controller.scene.tokens["m1"].toolTip())
+                    self.assertEqual(oa_calls[-1], ("m1", {"Note": "Marked"}))
+                    self.assertEqual(win.controller.scene.tag_history[0], "Marked")
+                    self.assertEqual(cp.tag_history[0], "Marked")
+
+                    # External context-menu tag change syncs tag_history into CombatPanel
+                    win._on_mob_attributes_changed("p1", {"Note": "Bless"})
+                    self.assertEqual(win.controller.scene.tag_history[0], "Bless")
+                    self.assertEqual(cp.tag_history[0], "Bless")
+
+                    # Selecting an existing tag from dropdown history applies it to current creature
+                    bless_idx = cp.tag_combo.findText("Bless")
+                    self.assertGreaterEqual(bless_idx, 0)
+                    cp._on_tag_activated(bless_idx)
+                    self.assertEqual(cp.combatants["m1"].tag, "Bless")
+                    self.assertEqual(win.controller.scene.tokens["m1"].data.get("Note"), "Bless")
+                    self.assertEqual(oa_calls[-1], ("m1", {"Note": "Bless"}))
+
+                    # Clear tag resets widget and sends empty Note
+                    cp.btn_tag_clear.click()
+                    self.assertEqual(cp.tag_combo.currentText(), "")
+                    self.assertEqual(cp.combatants["m1"].tag, "")
+                    self.assertEqual(win.controller.scene.tokens["m1"].data.get("Note"), "")
+                    self.assertEqual(oa_calls[-1], ("m1", {"Note": ""}))
+
+                    # Clearing combatants resets widgets cleanly without emitting OA
+                    pre_clear_count = len(oa_calls)
+                    cp.clear_combatants()
+                    self.assertEqual(cp.elev_spin.value(), 0)
+                    self.assertEqual(cp.tag_combo.currentText(), "")
+                    self.assertEqual(len(oa_calls), pre_clear_count)
+                finally:
+                    win.close()
 
 
 if __name__ == "__main__":

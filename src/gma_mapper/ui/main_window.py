@@ -77,6 +77,7 @@ from gma_mapper.ui.panels.combat import (
     CombatPanel,
     apply_local_hp_adjustment,
     combatant_state_from_token_data,
+    update_tag_history,
 )
 
 try:
@@ -1922,6 +1923,8 @@ if HAS_PYSIDE6:
             self.controller.combat_panel.fullHealRequested.connect(self._on_combat_full_heal)
             self.controller.combat_panel.healthAttrsChanged.connect(self._on_combat_health_attrs)
             self.controller.combat_panel.killedToggled.connect(self._on_combat_killed_toggled)
+            self.controller.combat_panel.elevationChanged.connect(self._on_combat_elevation_changed)
+            self.controller.combat_panel.tagChanged.connect(self._on_combat_tag_changed)
             self.controller.combat_panel.conditionToggled.connect(self._on_combat_condition_toggled)
             self.controller.combat_panel.clearConditionsRequested.connect(self._on_combat_clear_conditions)
             self.controller.combat_panel.locateRequested.connect(self._on_combat_locate)
@@ -1933,6 +1936,15 @@ if HAS_PYSIDE6:
             self.net_client.session.clear(obj_id)
 
         def _on_mob_attributes_changed(self, obj_id: str, attrs: dict[str, Any]) -> None:
+            if "Note" in attrs and hasattr(self.controller.scene, "tag_history"):
+                clean = str(attrs.get("Note") or "").strip()
+                if clean:
+                    self.controller.scene.tag_history = update_tag_history(
+                        self.controller.scene.tag_history, clean
+                    )
+                self.controller.combat_panel.set_tag_history(
+                    self.controller.scene.tag_history
+                )
             self.net_client.session.update_obj_attributes(obj_id, attrs)
             self.controller.sync_token_to_combat_panel(obj_id)
             if ("Skin" in attrs or "Killed" in attrs) and obj_id in self.controller.scene.tokens:
@@ -2055,6 +2067,27 @@ if HAS_PYSIDE6:
                 tok = self.controller.scene.tokens[obj_id]
                 tok.update_data({"Killed": killed})
                 self._on_mob_attributes_changed(obj_id, {"Killed": killed})
+
+        def _on_combat_elevation_changed(self, obj_id: str, elevation: int) -> None:
+            elev = int(elevation)
+            if obj_id in self.controller.scene.tokens:
+                self.controller.scene.tokens[obj_id].update_data({"Elev": elev})
+            self.net_client.session.update_obj_attributes(obj_id, {"Elev": elev})
+            self.controller.sync_token_to_combat_panel(obj_id)
+
+        def _on_combat_tag_changed(self, obj_id: str, tag: str) -> None:
+            clean = tag.strip()
+            if clean and hasattr(self.controller.scene, "tag_history"):
+                self.controller.scene.tag_history = update_tag_history(
+                    self.controller.scene.tag_history, clean
+                )
+                self.controller.combat_panel.set_tag_history(
+                    self.controller.scene.tag_history
+                )
+            if obj_id in self.controller.scene.tokens:
+                self.controller.scene.tokens[obj_id].update_data({"Note": clean})
+            self.net_client.session.update_obj_attributes(obj_id, {"Note": clean})
+            self.controller.sync_token_to_combat_panel(obj_id)
 
         def _on_combat_condition_toggled(self, obj_id: str, cond: str, enabled: bool) -> None:
             if enabled:

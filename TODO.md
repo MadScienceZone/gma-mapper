@@ -58,3 +58,13 @@
 ## 12. Standalone Die Roller Config Directory
 - [x] **Move `.dieroller` to `~/.gma/dieroller`**: Move standalone `py_dieroller` configuration and presets directory from `~/.dieroller` to `~/.gma/dieroller` (`${HOME}/.gma/dieroller`).
 
+## 13. Combat Conditions Window
+- [x] **Add Elevation**: Add Elevation support to the Combat Conditions window.
+- [x] **Add Tag**: Add Tag support to the Combat Conditions window.
+
+## 14. Main Display
+- [ ] **Show Distance to Target in Hover Tooltip**: In the mousehover tooltip, show the distance to the target if a target is selected.
+
+## 15. Main Window
+- [ ] **Clear Map When Switching Servers (`Play -> Server Profile`)**: Clear the current map state before populating the map from the newly selected server.
+

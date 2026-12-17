@@ -41,6 +41,8 @@ from gma_mapper.ui.canvas.items import (
     creature_status_conditions,
     creature_status_transparent,
     creature_threat_boxes,
+    elevation_badge_font_size,
+    elevation_badge_style,
     resolve_condition_markers,
 )
 from gma_mapper.ui.canvas.scene import (
@@ -631,6 +633,82 @@ class TestCanvasHelpers(unittest.TestCase):
             # Moving m1 out of range clears the red melee threat arrows
             scene.move_object("m1", 8.0, 8.0)
             self.assertEqual(len(scene._target_lines), 0)
+        except ImportError:
+            pass
+
+    def test_elevation_corner_badge_style_and_rendering(self) -> None:
+        self.assertIsNone(elevation_badge_style({"Elev": 0, "MoveMode": 0}))
+        self.assertIsNone(elevation_badge_style({"MoveMode": 3}))
+        self.assertEqual(
+            elevation_badge_style({"Elev": 15, "MoveMode": 0}),
+            ("15", "#000000", "#ffffff"),
+        )
+        self.assertEqual(
+            elevation_badge_style({"Elev": -10, "MoveMode": 1}),
+            ("-10", "#a0522d", "#ffffff"),
+        )
+        self.assertEqual(
+            elevation_badge_style({"Elev": 20, "MoveMode": 2}),
+            ("20", "#228b22", "#ffffff"),
+        )
+        self.assertEqual(
+            elevation_badge_style({"Elev": 30, "MoveMode": 3}),
+            ("30", "#00bfff", "#000000"),
+        )
+        self.assertEqual(
+            elevation_badge_style({"Elev": -5, "MoveMode": 4}),
+            ("-5", "#008080", "#ffffff"),
+        )
+
+        self.assertEqual(elevation_badge_font_size("T"), 8)
+        self.assertEqual(elevation_badge_font_size("M"), 10)
+        self.assertEqual(elevation_badge_font_size("L"), 12)
+
+        try:
+            from PySide6.QtGui import QImage, QPainter
+            from PySide6.QtWidgets import QApplication, QStyleOptionGraphicsItem
+
+            _app = QApplication.instance() or QApplication([])
+            scene = BattleMapScene()
+            tok = scene.place_someone(
+                {
+                    "ID": "e1",
+                    "Name": "Wyvern",
+                    "Gx": 1.0,
+                    "Gy": 1.0,
+                    "Size": "M",
+                    "Color": "red",
+                    "CreatureType": 1,
+                    "Elev": 0,
+                    "MoveMode": 0,
+                }
+            )
+
+            def _corner_hex() -> tuple[int, str]:
+                img = QImage(200, 200, QImage.Format.Format_ARGB32_Premultiplied)
+                img.fill(0)
+                p = QPainter(img)
+                p.translate(75.0, 75.0)
+                tok.paint(p, QStyleOptionGraphicsItem(), None)  # type: ignore[attr-defined]
+                p.end()
+                # Local (49, 1) -> top-right corner of 50x50 Medium token -> image (124, 76)
+                c = img.pixelColor(124, 76)
+                return c.alpha(), c.name()
+
+            alpha_ground, _ = _corner_hex()
+            self.assertEqual(alpha_ground, 0)
+
+            for elev, mmode, expected_hex in [
+                (20, 0, "#000000"),
+                (20, 3, "#00bfff"),
+                (15, 2, "#228b22"),
+                (-10, 4, "#008080"),
+                (-15, 1, "#a0522d"),
+            ]:
+                tok.update_data({"Elev": elev, "MoveMode": mmode})
+                alpha, color_hex = _corner_hex()
+                self.assertEqual(alpha, 255)
+                self.assertEqual(color_hex, expected_hex)
         except ImportError:
             pass
 

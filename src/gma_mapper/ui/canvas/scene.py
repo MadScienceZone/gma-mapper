@@ -842,6 +842,7 @@ except ImportError:
             self.creature_by_name: dict[str, str] = {}
             self.combat_mode: bool = False
             self.active_actor_id: str = ""
+            self.tag_history: list[str] = []
             self.marks: list[tuple[float, float]] = []
 
         def flash_mark(self, x: float, y: float) -> None:
