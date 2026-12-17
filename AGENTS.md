@@ -9,7 +9,7 @@
 - **Pylint Cleanliness**: Verify changes across both packages with `.\.venv\Scripts\python.exe -m pylint src/gma_mapper src/py_dieroller` and maintain a `10.00/10` score.
 - **PowerShell Command Chaining**: Use `;` (or `if ($LASTEXITCODE -eq 0)`) instead of `&&` when running commands in Windows PowerShell 5.1.
 - **Pure-Python Testability**: Keep core logic, protocol state machines (`ProtocolSession`), controllers (`MapperController`), and canvas geometry/menu helpers testable without requiring a visible display server.
-- **Headless Qt UI Test Isolation**: Run GUI tests with `QT_QPA_PLATFORM=offscreen`, patch `Path.home` / use `tempfile.TemporaryDirectory()` so tests never read or mutate real user files (`~/.dieroller/`, `~/.gma/mapper/`), avoid code paths that open blocking `QMessageBox` / `QFileDialog` modals, and derive floating widget test geometries from `minimumSizeHint()` rather than hardcoded small sizes.
+- **Headless Qt UI Test Isolation**: Run GUI tests with `QT_QPA_PLATFORM=offscreen`, patch `Path.home` / use `tempfile.TemporaryDirectory()` so tests never read or mutate real user files (`~/.gma/dieroller/`, `~/.dieroller/`, `~/.gma/mapper/`), avoid code paths that open blocking `QMessageBox` / `QFileDialog` modals, and derive floating widget test geometries from `minimumSizeHint()` rather than hardcoded small sizes.
 
 ## Windows GUI Launching Constraint
 - Processes started via the agent's `run_command` tool on Windows run inside a non-interactive session/window station; Qt (`PySide6`) windows created there **will not be visible** on the user's desktop even when `BypassSandbox: true` is used.
@@ -25,7 +25,7 @@
 - **Spell AoE (`LS-SAOE`)**: Support both standalone canvas AoE items and creature-attached `AoE` / `_AoE` emanations, using perimeter/spread BFS rules (`AOE_GLOBAL_BOUND = 40`) matching `bin/mapper.tcl`.
 
 ## Legacy Configuration Compatibility
-- **Preserve `preferences.json` Schema**: Never write Python-port-only keys into `~/.gma/mapper/preferences.json` so `bin/mapper.tcl` retains full backwards compatibility. Persist Python main-window/dock layout separately in `window_layout.json` and keep standalone `py_dieroller` config/presets separate in `~/.dieroller/`.
+- **Preserve `preferences.json` Schema**: Never write Python-port-only keys into `~/.gma/mapper/preferences.json` so `bin/mapper.tcl` retains full backwards compatibility. Persist Python main-window/dock layout separately in `window_layout.json` and keep standalone `py_dieroller` config/presets separate in `~/.gma/dieroller/`.
 
 ## PySide6 Architecture & Launcher Conventions
 - **Package-Shadowing Launchers**: Any `bin/<name>.py` launcher whose filename matches a package in `src/` must remove its `bin/` directory from `sys.path` and insert `src/` at index `0` before importing the package, preventing `ModuleNotFoundError: '<name>' is not a package` under editable `.venv` installs.

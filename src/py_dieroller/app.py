@@ -29,7 +29,12 @@ from py_dieroller.models import (
     parse_gma_preset,
     parse_gma_table_preset,
 )
-from py_dieroller.settings import SettingsDialog, SettingsStore
+from py_dieroller.settings import (
+    SettingsDialog,
+    SettingsStore,
+    default_config_dir,
+    legacy_config_dir,
+)
 
 L_VERTICAL = 0
 L_HORIZONTAL = 1
@@ -1038,11 +1043,12 @@ if QT_AVAILABLE:
         # Presets Load / Save / GMA .dice Import
         # ------------------------------------------------------------------
         def find_presets_file(self) -> Path | None:
-            """Search default ``presets.json`` locations matching legacy search order."""
+            """Search default ``presets.json`` locations (preferring ``~/.gma/dieroller``)."""
             candidates = [
                 Path("presets.json"),
                 self.settings.filename.parent / "presets.json",
-                Path.home() / ".dieroller" / "presets.json",
+                default_config_dir() / "presets.json",
+                legacy_config_dir() / "presets.json",
             ]
             for path in candidates:
                 try:
@@ -1102,7 +1108,12 @@ if QT_AVAILABLE:
                 self.alert(caption, str(exc))
                 return False
 
-            self.presets_filename = target
+            legacy_presets = legacy_config_dir() / "presets.json"
+            if not choosefile and filepath is None and target == legacy_presets:
+                # Migrate save target from legacy ~/.dieroller to ~/.gma/dieroller.
+                self.presets_filename = default_config_dir() / "presets.json"
+            else:
+                self.presets_filename = target
             self.clear_user_content_changed()
             return True
 
@@ -1134,7 +1145,12 @@ if QT_AVAILABLE:
                 self.alert(caption, f"{target}: {exc}")
                 return False
 
-            self.presets_filename = target
+            legacy_presets = legacy_config_dir() / "presets.json"
+            if not choosefile and filepath is None and target == legacy_presets:
+                # Migrate save target from legacy ~/.dieroller to ~/.gma/dieroller.
+                self.presets_filename = default_config_dir() / "presets.json"
+            else:
+                self.presets_filename = target
             if choosefile or filepath is not None:
                 self.preset_delete_all()
                 self.modifier_delete_all()

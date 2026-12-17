@@ -247,16 +247,37 @@ def merge_dicts(
     return a
 
 
+def default_config_dir() -> Path:
+    """Return the default ``py_dieroller`` config directory (``~/.gma/dieroller``)."""
+    return Path.home() / ".gma" / "dieroller"
+
+
+def legacy_config_dir() -> Path:
+    """Return the legacy standalone config directory (``~/.dieroller``)."""
+    return Path.home() / ".dieroller"
+
+
+def default_settings_file() -> Path:
+    """Return the default settings file path (``~/.gma/dieroller/settings.json``)."""
+    return default_config_dir() / "settings.json"
+
+
+def legacy_settings_file() -> Path:
+    """Return the legacy settings file path (``~/.dieroller/settings.json``)."""
+    return legacy_config_dir() / "settings.json"
+
+
 class SettingsStore:
-    """Persistent configuration storage compatible with ``~/.dieroller/settings.json``."""
+    """Persistent configuration storage for ``~/.gma/dieroller/settings.json``."""
 
     def __init__(
         self,
         filename: str | Path | None = None,
         alert_cb: Callable[[str, str], None] | None = None,
     ) -> None:
+        self._using_default_path: bool = filename is None
         self.filename: Path = Path(
-            filename if filename is not None else Path.home() / ".dieroller" / "settings.json"
+            filename if filename is not None else default_settings_file()
         )
         self._alert_cb = alert_cb
         self.relfontsize: int = 0
@@ -388,7 +409,7 @@ class SettingsStore:
             self.filename.parent.mkdir(parents=True, exist_ok=True)
             payload = json.dumps(self.to_dict(), indent=4) + "\n"
             # Write via a temp file in the destination directory and atomically swap
-            # so a crash or disk error never corrupts ~/.dieroller/settings.json.
+            # so a crash or disk error never corrupts ~/.gma/dieroller/settings.json.
             fd, tmp_name = tempfile.mkstemp(
                 prefix=".settings_",
                 suffix=".tmp",
@@ -411,11 +432,26 @@ class SettingsStore:
         return True
 
     def load(self) -> bool:
-        """Load settings from ``self.filename`` if present."""
-        if not self.filename.is_file():
+        """Load settings from ``self.filename`` (falling back to legacy ``~/.dieroller``)."""
+        source = self.filename
+        try:
+            exists = source.is_file()
+        except OSError:
+            exists = False
+        if not exists and self._using_default_path:
+            # Read legacy ~/.dieroller/settings.json when ~/.gma/dieroller/settings.json
+            # does not exist yet; subsequent save() calls still write to self.filename.
+            legacy = legacy_settings_file()
+            try:
+                if legacy.is_file():
+                    source = legacy
+                    exists = True
+            except OSError:
+                exists = False
+        if not exists:
             return False
         try:
-            data = json.loads(self.filename.read_text(encoding="utf-8"))
+            data = json.loads(source.read_text(encoding="utf-8"))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self._alert("Could not load settings", str(exc))
             return False

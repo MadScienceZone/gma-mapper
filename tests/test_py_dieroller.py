@@ -29,8 +29,19 @@ from py_dieroller.models import (
     parse_gma_table_preset,
     parse_table_invocation,
 )
-from py_dieroller.roll import format_cli_roll_output, load_dieroller_settings, parse_roll_args
-from py_dieroller.settings import SettingsStore, render_messages_html, render_sample_preview_html
+from py_dieroller.roll import (
+    format_cli_roll_output,
+    load_dieroller_settings,
+    parse_roll_args,
+    resolve_default_settings_file,
+)
+from py_dieroller.settings import (
+    SettingsStore,
+    default_config_dir,
+    default_settings_file,
+    render_messages_html,
+    render_sample_preview_html,
+)
 
 try:
     from PySide6.QtCore import Qt
@@ -250,6 +261,41 @@ class TestPyDieRollerCore(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("py-dieroller", proc.stdout)
+
+    def test_default_config_dir_and_legacy_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            Path, "home", return_value=Path(tmpdir)
+        ):
+            expected_dir = Path(tmpdir) / ".gma" / "dieroller"
+            expected_settings = expected_dir / "settings.json"
+            self.assertEqual(default_config_dir(), expected_dir)
+            self.assertEqual(default_settings_file(), expected_settings)
+            self.assertEqual(resolve_default_settings_file(), expected_settings)
+
+            # Legacy ~/.dieroller/settings.json is read as fallback, while save() writes to ~/.gma/dieroller
+            legacy_dir = Path(tmpdir) / ".dieroller"
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            legacy_file = legacy_dir / "settings.json"
+            legacy_file.write_text(
+                json.dumps(
+                    {
+                        "default_server": "LegacySrv",
+                        "servers": {
+                            "LegacySrv": {"hostname": "legacy.example", "port": 2323, "username": "Bob"}
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(resolve_default_settings_file(), legacy_file)
+
+            store = SettingsStore()
+            self.assertEqual(store.filename, expected_settings)
+            self.assertTrue(store.load())
+            self.assertEqual(store.last_server(nameonly=True), "LegacySrv")
+            self.assertTrue(store.save())
+            self.assertTrue(expected_settings.is_file())
+            self.assertEqual(resolve_default_settings_file(), expected_settings)
 
     def test_bin_launchers_detect_repo_venv_via_prefix(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
@@ -729,6 +775,41 @@ class TestPyDieRollerUI(unittest.TestCase):
                 if win2 is not None:
                     win2.clear_user_content_changed()
                     win2.close()
+                win.clear_user_content_changed()
+                win.close()
+
+    def test_presets_location_migrates_from_legacy_dieroller_dir(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _app = QApplication.instance() or QApplication([])
+
+        from py_dieroller.app import DieRollerWindow
+
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            Path, "home", return_value=Path(tmpdir)
+        ):
+            legacy_dir = Path(tmpdir) / ".dieroller"
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            legacy_presets = legacy_dir / "presets.json"
+            legacy_presets.write_text(
+                json.dumps(
+                    {
+                        "presets": [{"ptype": "skill", "label": "Perception", "expr": "1d20+9", "crit": ""}],
+                        "mods": [],
+                        "variables": [],
+                        "tables": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            win = DieRollerWindow()
+            try:
+                expected_new = Path(tmpdir) / ".gma" / "dieroller" / "presets.json"
+                self.assertEqual(win.settings.filename, Path(tmpdir) / ".gma" / "dieroller" / "settings.json")
+                self.assertEqual(len(win.presets["pnSkill"]), 1)
+                self.assertEqual(win.presets_filename, expected_new)
+                self.assertTrue(win.save_presets())
+                self.assertTrue(expected_new.is_file())
+            finally:
                 win.clear_user_content_changed()
                 win.close()
 

@@ -13,13 +13,31 @@ import uuid
 from typing import Any, Sequence
 
 from gma_mapper.net.client import ProtocolSession
+from py_dieroller.settings import default_settings_file, legacy_settings_file
 
-DEFAULT_SETTINGS_FILE = Path.home() / ".dieroller" / "settings.json"
+DEFAULT_SETTINGS_FILE = default_settings_file()
 DEFAULT_MAPPER_CONF_FILE = Path.home() / ".gma" / "mapper" / "mapper.conf"
 
 
+def resolve_default_settings_file() -> Path:
+    """Return ``~/.gma/dieroller/settings.json`` (falling back to legacy ``~/.dieroller``)."""
+    primary = default_settings_file()
+    try:
+        if primary.is_file():
+            return primary
+    except OSError:
+        pass
+    legacy = legacy_settings_file()
+    try:
+        if legacy.is_file():
+            return legacy
+    except OSError:
+        pass
+    return primary
+
+
 def load_dieroller_settings(settings_file: str | Path) -> dict[str, Any]:
-    """Load ``~/.dieroller/settings.json`` and normalize ``servers`` dict."""
+    """Load ``~/.gma/dieroller/settings.json`` and normalize ``servers`` dict."""
     data = json.loads(Path(settings_file).read_text(encoding="utf-8"))
     if "servers" in data:
         if not isinstance(data["servers"], dict):
@@ -109,7 +127,7 @@ def parse_roll_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _resolve_server_config(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
-    settings_path = Path(args.config) if args.config else DEFAULT_SETTINGS_FILE
+    settings_path = Path(args.config) if args.config else resolve_default_settings_file()
     if args.gma_config:
         server: dict[str, Any] = dict(load_mapper_conf(DEFAULT_MAPPER_CONF_FILE))
         if "host" in server and "hostname" not in server:
