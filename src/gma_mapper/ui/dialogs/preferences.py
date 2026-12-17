@@ -175,6 +175,7 @@ if HAS_PYSIDE6:
             self.resize(620, 640)
             self.prefs = fix_missing(copy.deepcopy(prefs))
             self._editing_idx: int = -1
+            self._loading_server: bool = False
 
             layout = QVBoxLayout(self)
             self.tabs = QTabWidget(self)
@@ -427,6 +428,7 @@ if HAS_PYSIDE6:
 
         def _build_servers_tab(self) -> None:
             tab = QWidget(self.tabs)
+            self.servers_tab = tab
             form = QFormLayout(tab)
 
             top_row = QHBoxLayout()
@@ -435,10 +437,23 @@ if HAS_PYSIDE6:
                 self.server_combo.addItem(str(srv.get("name", "offline")))
             top_row.addWidget(self.server_combo, 1)
 
-            btn_new = QPushButton("New Profile", tab)
-            btn_new.clicked.connect(self._on_new_server)
-            top_row.addWidget(btn_new)
+            self.btn_new_server = QPushButton("New Profile", tab)
+            self.btn_new_server.clicked.connect(lambda _c=False: self._on_new_server())
+            top_row.addWidget(self.btn_new_server)
+
+            self.btn_copy_server = QPushButton("Copy", tab)
+            self.btn_copy_server.clicked.connect(lambda _c=False: self._on_copy_server())
+            top_row.addWidget(self.btn_copy_server)
+
+            self.btn_del_server = QPushButton("Delete", tab)
+            self.btn_del_server.clicked.connect(lambda _c=False: self._on_delete_server())
+            top_row.addWidget(self.btn_del_server)
             form.addRow("Profile:", top_row)
+
+            self.profile_name_edit = QLineEdit(tab)
+            self.profile_name_edit.setPlaceholderText("Profile name")
+            self.profile_name_edit.textChanged.connect(self._on_profile_name_changed)
+            form.addRow("Profile Name:", self.profile_name_edit)
 
             self.host_edit = QLineEdit(tab)
             self.port_spin = QSpinBox(tab)
@@ -464,6 +479,7 @@ if HAS_PYSIDE6:
                 initial_idx = max(find_server_index(self.prefs, cur_name), 0)
                 self.server_combo.setCurrentIndex(initial_idx)
                 self._load_selected_server(initial_idx)
+            self._update_server_buttons()
             self.server_combo.currentIndexChanged.connect(self._on_server_index_changed)
 
         @staticmethod
@@ -1578,6 +1594,103 @@ if HAS_PYSIDE6:
             tab_layout.addStretch(1)
             self.tabs.addTab(tab, "Accessibility")
 
+        def _profile_name_error(self, candidate: str, ignore_idx: int = -1) -> str:
+            clean = str(candidate or "").strip()
+            if not clean:
+                return "Server profile name cannot be empty."
+            for i, srv in enumerate(self.prefs.get("profiles", [])):
+                if i != ignore_idx and str(srv.get("name", "")) == clean:
+                    return f'A server profile named "{clean}" already exists.'
+            return ""
+
+        def _apply_profile_name_style(self, err: str) -> None:
+            if err:
+                self.profile_name_edit.setStyleSheet("background-color: #eba0b8;")
+                self.profile_name_edit.setToolTip(err)
+            else:
+                self.profile_name_edit.setStyleSheet("")
+                self.profile_name_edit.setToolTip("")
+
+        def _update_server_buttons(self) -> None:
+            count = len(self.prefs.get("profiles", []))
+            self.btn_copy_server.setEnabled(0 <= self._editing_idx < count)
+            self.btn_del_server.setEnabled(count > 1 and 0 <= self._editing_idx < count)
+
+        def _on_profile_name_changed(self, text: str) -> None:
+            if self._loading_server or self._editing_idx < 0:
+                return
+            servers = self.prefs.get("profiles", [])
+            if not (0 <= self._editing_idx < len(servers)):
+                return
+            clean = str(text or "").strip()
+            err = self._profile_name_error(clean, ignore_idx=self._editing_idx)
+            self._apply_profile_name_style(err)
+            if err:
+                return
+            servers[self._editing_idx]["name"] = clean
+            self.server_combo.setItemText(self._editing_idx, clean)
+            self.prefs["current_profile"] = clean
+
+        def rename_selected_server_profile(self, new_name: str) -> bool:
+            """Rename the currently selected server profile if valid and unique."""
+            idx = self._editing_idx
+            servers = self.prefs.get("profiles", [])
+            if not (0 <= idx < len(servers)):
+                return False
+            clean = str(new_name or "").strip()
+            if self._profile_name_error(clean, ignore_idx=idx):
+                return False
+            self._loading_server = True
+            try:
+                self.profile_name_edit.setText(clean)
+            finally:
+                self._loading_server = False
+            self._apply_profile_name_style("")
+            servers[idx]["name"] = clean
+            self.server_combo.setItemText(idx, clean)
+            self.prefs["current_profile"] = clean
+            return True
+
+        def add_server_profile(self, name: str, template: dict[str, Any] | None = None) -> bool:
+            """Append a new server profile with ``name`` (or copy of ``template``) and select it."""
+            self._save_current_server()
+            clean = str(name or "").strip()
+            if self._profile_name_error(clean):
+                return False
+            srv = copy.deepcopy(template) if template is not None else empty_server_profile(clean)
+            srv["name"] = clean
+            self.prefs.setdefault("profiles", []).append(srv)
+            self.server_combo.addItem(clean)
+            self.server_combo.setCurrentIndex(self.server_combo.count() - 1)
+            self._update_server_buttons()
+            return True
+
+        def copy_selected_server_profile(self, new_name: str) -> bool:
+            """Copy the currently selected server profile under ``new_name``."""
+            self._save_current_server()
+            servers = self.prefs.get("profiles", [])
+            if not (0 <= self._editing_idx < len(servers)):
+                return False
+            return self.add_server_profile(new_name, template=servers[self._editing_idx])
+
+        def delete_selected_server_profile(self) -> bool:
+            """Delete the currently selected server profile (unless it is the last one)."""
+            servers = self.prefs.get("profiles", [])
+            idx = self._editing_idx
+            if len(servers) <= 1 or not (0 <= idx < len(servers)):
+                return False
+            servers.pop(idx)
+            # Clear _editing_idx first so combo removal does not save back into shifted slots.
+            self._editing_idx = -1
+            self.server_combo.removeItem(idx)
+            next_idx = min(idx, len(servers) - 1)
+            if self.server_combo.currentIndex() != next_idx:
+                self.server_combo.setCurrentIndex(next_idx)
+            else:
+                self._load_selected_server(next_idx)
+            self._update_server_buttons()
+            return True
+
         def _on_server_index_changed(self, idx: int) -> None:
             if self._editing_idx >= 0:
                 self._save_server_at(self._editing_idx)
@@ -1588,19 +1701,32 @@ if HAS_PYSIDE6:
             if 0 <= idx < len(servers):
                 self._editing_idx = idx
                 srv = servers[idx]
-                self.prefs["current_profile"] = str(srv.get("name", "offline"))
-                self.host_edit.setText(str(srv.get("host", "")))
-                self.port_spin.setValue(int(srv.get("port", 2323) or 2323))
-                self.user_edit.setText(str(srv.get("username", srv.get("user", ""))))
-                self.pass_edit.setText(str(srv.get("password", srv.get("pass", ""))))
-                self.curl_edit.setText(str(srv.get("curl_server", srv.get("curl_url_base", ""))))
-                self.scp_server_edit.setText(str(srv.get("scp_server", "")))
-                self.scp_dest_edit.setText(str(srv.get("scp_dest", "")))
+                name = str(srv.get("name", "offline"))
+                self.prefs["current_profile"] = name
+                self._loading_server = True
+                try:
+                    self.profile_name_edit.setText(name)
+                    self._apply_profile_name_style("")
+                    self.host_edit.setText(str(srv.get("host", "")))
+                    self.port_spin.setValue(int(srv.get("port", 2323) or 2323))
+                    self.user_edit.setText(str(srv.get("username", srv.get("user", ""))))
+                    self.pass_edit.setText(str(srv.get("password", srv.get("pass", ""))))
+                    self.curl_edit.setText(str(srv.get("curl_server", srv.get("curl_url_base", ""))))
+                    self.scp_server_edit.setText(str(srv.get("scp_server", "")))
+                    self.scp_dest_edit.setText(str(srv.get("scp_dest", "")))
+                finally:
+                    self._loading_server = False
+            self._update_server_buttons()
 
         def _save_server_at(self, idx: int) -> None:
             servers = self.prefs.get("profiles", [])
             if 0 <= idx < len(servers):
                 srv = servers[idx]
+                if idx == self._editing_idx:
+                    clean_name = self.profile_name_edit.text().strip()
+                    if not self._profile_name_error(clean_name, ignore_idx=idx):
+                        srv["name"] = clean_name
+                        self.server_combo.setItemText(idx, clean_name)
                 srv["host"] = self.host_edit.text().strip()
                 srv["port"] = self.port_spin.value()
                 srv["username"] = self.user_edit.text().strip()
@@ -1617,14 +1743,69 @@ if HAS_PYSIDE6:
                 self.prefs["current_profile"] = str(servers[idx].get("name", "offline"))
 
         def _on_new_server(self) -> None:
-            self._save_current_server()
-            name = f"profile-{len(self.prefs.get('profiles', [])) + 1}"
-            srv = empty_server_profile(name)
-            self.prefs.setdefault("profiles", []).append(srv)
-            self.server_combo.addItem(name)
-            self.server_combo.setCurrentIndex(self.server_combo.count() - 1)
+            default_name = f"profile-{len(self.prefs.get('profiles', [])) + 1}"
+            name, ok = QInputDialog.getText(
+                self,
+                "New Server Profile",
+                "Name of new server profile:",
+                text=default_name,
+            )
+            if not ok:
+                return
+            clean = name.strip()
+            err = self._profile_name_error(clean)
+            if err:
+                QMessageBox.warning(self, "Invalid Server Profile Name", err)
+                return
+            if self.add_server_profile(clean):
+                self.host_edit.setFocus()
+
+        def _on_copy_server(self) -> None:
+            servers = self.prefs.get("profiles", [])
+            if not (0 <= self._editing_idx < len(servers)):
+                return
+            src_name = str(servers[self._editing_idx].get("name", "offline"))
+            name, ok = QInputDialog.getText(
+                self,
+                "Copy Server Profile",
+                f"Name of new server profile (copy of {src_name}):",
+            )
+            if not ok:
+                return
+            clean = name.strip()
+            err = self._profile_name_error(clean)
+            if err:
+                QMessageBox.warning(self, "Invalid Server Profile Name", err)
+                return
+            if self.copy_selected_server_profile(clean):
+                self.host_edit.setFocus()
+
+        def _on_delete_server(self) -> None:
+            servers = self.prefs.get("profiles", [])
+            idx = self._editing_idx
+            if len(servers) <= 1 or not (0 <= idx < len(servers)):
+                return
+            name = str(servers[idx].get("name", "offline"))
+            ans = QMessageBox.question(
+                self,
+                "Confirm Deletion",
+                f'Are you sure you want to delete the server profile "{name}"?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self.delete_selected_server_profile()
 
         def _on_accept(self) -> None:
+            if self._editing_idx >= 0:
+                err = self._profile_name_error(
+                    self.profile_name_edit.text().strip(), ignore_idx=self._editing_idx
+                )
+                if err:
+                    self.tabs.setCurrentWidget(self.servers_tab)
+                    self.profile_name_edit.setFocus()
+                    QMessageBox.warning(self, "Invalid Server Profile Name", err)
+                    return
             self._save_current_server()
             self.prefs["animate"] = self.animate_check.isChecked()
             self.prefs["flash_updates"] = self.flash_updates_check.isChecked()

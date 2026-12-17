@@ -571,19 +571,19 @@ def default_window_layout() -> dict[str, Any]:
                 "floating": False,
                 "area": "right",
                 "visible": True,
-                "geometry": {"x": 0, "y": 0, "width": 0, "height": 0},
+                "geometry": {"x": 0, "y": 0, "width": 471, "height": 0},
             },
             "combat": {
                 "floating": False,
                 "area": "right",
                 "visible": True,
-                "geometry": {"x": 0, "y": 0, "width": 0, "height": 0},
+                "geometry": {"x": 0, "y": 0, "width": 471, "height": 0},
             },
             "chat": {
                 "floating": False,
-                "area": "bottom",
+                "area": "right",
                 "visible": True,
-                "geometry": {"x": 0, "y": 0, "width": 0, "height": 0},
+                "geometry": {"x": 0, "y": 0, "width": 471, "height": 0},
             },
         },
     }

@@ -339,6 +339,56 @@ class TestProfile(unittest.TestCase):
             self.assertEqual(reloaded["styles"]["characters"]["pushpin"]["name"], "triangle")
             self.assertTrue(reloaded["styles"]["dierolls"]["compact_recents"])
 
+    def test_preferences_dialog_server_profiles_create_rename_copy_delete(self) -> None:
+        from gma_mapper.ui.dialogs.preferences import HAS_PYSIDE6, PreferencesDialog
+
+        prefs = default_preferences()
+        if not HAS_PYSIDE6:
+            return
+
+        dlg = PreferencesDialog(prefs)
+        # 1. Create a new named server profile and populate its connection fields
+        self.assertTrue(dlg.add_server_profile("GameNight"))
+        self.assertEqual(dlg.server_combo.currentText(), "GameNight")
+        self.assertEqual(dlg.profile_name_edit.text(), "GameNight")
+        dlg.host_edit.setText("gma.example.org")
+        dlg.port_spin.setValue(2325)
+        dlg.user_edit.setText("Valeros")
+
+        # Duplicate or empty profile names are rejected cleanly
+        self.assertFalse(dlg.add_server_profile("GameNight"))
+        self.assertFalse(dlg.add_server_profile("   "))
+
+        # 2. Rename the active profile directly via the Profile Name field and helper
+        dlg.profile_name_edit.setText("FridayCampaign")
+        self.assertEqual(dlg.server_combo.currentText(), "FridayCampaign")
+        self.assertEqual(dlg.prefs["current_profile"], "FridayCampaign")
+        self.assertEqual(dlg.prefs["profiles"][-1]["name"], "FridayCampaign")
+
+        # Typing an existing profile name ("offline") must not overwrite or duplicate it
+        dlg.profile_name_edit.setText("offline")
+        self.assertEqual(dlg.server_combo.currentText(), "FridayCampaign")
+        self.assertFalse(dlg.rename_selected_server_profile("offline"))
+        self.assertTrue(dlg.rename_selected_server_profile("WeekendGame"))
+        self.assertEqual(dlg.profile_name_edit.text(), "WeekendGame")
+
+        # 3. Copy and delete profiles (preserving at least one profile)
+        self.assertTrue(dlg.copy_selected_server_profile("BackupGame"))
+        self.assertEqual(dlg.server_combo.currentText(), "BackupGame")
+        self.assertEqual(dlg.host_edit.text(), "gma.example.org")
+        self.assertEqual(dlg.port_spin.value(), 2325)
+        self.assertTrue(dlg.delete_selected_server_profile())
+        self.assertNotIn("BackupGame", [s["name"] for s in dlg.prefs["profiles"]])
+
+        # Delete until only one profile remains; last profile cannot be deleted
+        self.assertTrue(dlg.delete_selected_server_profile())
+        self.assertEqual(len(dlg.prefs["profiles"]), 1)
+        self.assertFalse(dlg.delete_selected_server_profile())
+
+        dlg._on_accept()
+        self.assertEqual(len(dlg.prefs["profiles"]), 1)
+        self.assertEqual(dlg.prefs["current_profile"], dlg.prefs["profiles"][0]["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

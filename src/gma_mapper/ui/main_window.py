@@ -970,6 +970,21 @@ if HAS_PYSIDE6:
                 self._detach_if_floating()
                 QTimer.singleShot(0, self._detach_if_floating)
 
+        def setVisible(self, visible: bool) -> None:
+            was_hidden = self.isHidden()
+            super().setVisible(visible)
+            parent = self.parentWidget()
+            if (
+                visible
+                and was_hidden
+                and not self.isFloating()
+                and parent is not None
+                and parent.isVisible()
+            ):
+                # Raise re-shown tabified docks to the active tab so View menu toggles
+                # and show() bring them into view and emit visibilityChanged(True).
+                self.raise_()
+
         def event(self, event: QEvent) -> bool:
             res = super().event(event)
             if self.isFloating() and event.type() in (
@@ -1108,19 +1123,17 @@ if HAS_PYSIDE6:
             self.clock_dock = IndependentDockWidget("Initiative & Clock", self)
             self.clock_dock.setObjectName("clock_dock")
             self.clock_dock.setWidget(self.controller.clock_panel)
-            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.clock_dock)
 
             self.combat_dock = IndependentDockWidget("Combat & Conditions", self)
             self.combat_dock.setObjectName("combat_dock")
             self.combat_dock.setWidget(self.controller.combat_panel)
-            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.combat_dock)
 
             self.chat_dock = IndependentDockWidget("Chat & Dice Roller", self)
             self.chat_dock.setObjectName("chat_dock")
             self.chat_dock.setWidget(self.controller.chat_panel)
-            self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.chat_dock)
             self.chat_dock.visibilityChanged.connect(self._on_chat_dock_visibility_changed)
 
+            self._apply_default_dock_layout()
             self._sync_role_ui()
 
         def _create_menus_and_toolbar(self) -> None:
@@ -2479,21 +2492,10 @@ if HAS_PYSIDE6:
 
         def _sync_role_ui(self) -> None:
             is_gm = bool(self.controller.chat_panel.is_gm)
-            if hasattr(self, "clock_dock"):
-                if is_gm:
-                    layout = self.window_layout
-                    if isinstance(layout, dict) and bool(layout.get("saved", False)):
-                        clock_vis = bool(
-                            layout.get("docks", {}).get("clock", {}).get("visible", True)
-                        )
-                    else:
-                        clock_vis = True
-                    self.clock_dock.setVisible(clock_vis)
-                else:
-                    self.clock_dock.setVisible(False)
+            self.controller.clock_panel.set_gm_mode(is_gm)
             if hasattr(self, "act_view_clock_dock"):
-                self.act_view_clock_dock.setVisible(is_gm)
-                self.act_view_clock_dock.setEnabled(is_gm)
+                self.act_view_clock_dock.setVisible(True)
+                self.act_view_clock_dock.setEnabled(True)
             if hasattr(self, "act_edit_sys_presets"):
                 self.act_edit_sys_presets.setEnabled(is_gm)
             if hasattr(self, "act_edit_presets"):
@@ -2528,13 +2530,6 @@ if HAS_PYSIDE6:
             return win
 
         def _on_toggle_clock_dock(self, _checked: bool = False) -> None:
-            if not self.controller.chat_panel.is_gm:
-                win = self.controller.player_clock_window
-                if win is None or win.isHidden():
-                    self.show_player_clock_window()
-                else:
-                    win.hide()
-                return
             if self.clock_dock.isHidden():
                 self.clock_dock.show()
                 self.clock_dock.raise_()
@@ -3277,14 +3272,24 @@ if HAS_PYSIDE6:
 
         def _layout_dock_specs(self) -> tuple[tuple[str, IndependentDockWidget, str], ...]:
             return (
-                ("clock", self.clock_dock, "right"),
+                ("chat", self.chat_dock, "right"),
                 ("combat", self.combat_dock, "right"),
-                ("chat", self.chat_dock, "bottom"),
+                ("clock", self.clock_dock, "right"),
             )
+
+        def _apply_default_dock_layout(self) -> None:
+            """Place Chat, Combat, and Clock stacked as right-hand tabs matching default template."""
+            for _key, dock, _default_area in self._layout_dock_specs():
+                dock.setFloating(False)
+                self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+                dock.setVisible(True)
+            self.tabifyDockWidget(self.chat_dock, self.combat_dock)
+            self.tabifyDockWidget(self.combat_dock, self.clock_dock)
+            self.resizeDocks([self.chat_dock], [471], Qt.Orientation.Horizontal)
+            self.chat_dock.raise_()
 
         def _apply_dock_layout(
             self,
-            key: str,
             dock: IndependentDockWidget,
             cfg: dict[str, Any],
             default_area: str,
@@ -3318,10 +3323,7 @@ if HAS_PYSIDE6:
                         )
                         self.resizeDocks([dock], [gw if horizontal else gh], orient)
 
-            if key == "clock" and not bool(self.controller.chat_panel.is_gm):
-                dock.setVisible(False)
-            else:
-                dock.setVisible(bool(cfg.get("visible", True)))
+            dock.setVisible(bool(cfg.get("visible", True)))
 
         def save_window_layout(self, persist: bool = True) -> dict[str, Any]:
             """Capture main window and dock states/geometries into `window_layout.json`."""
@@ -3336,16 +3338,11 @@ if HAS_PYSIDE6:
                 else self.geometry()
             )
             docks_out: dict[str, dict[str, Any]] = {}
-            is_gm = bool(self.controller.chat_panel.is_gm)
             for key, dock, default_area in self._layout_dock_specs():
                 prev_dock = prev_docks.get(key) if isinstance(prev_docks.get(key), dict) else {}
                 prev_area = str(prev_dock.get("area") or default_area)
                 area_name = self._dock_area_to_name(self.dockWidgetArea(dock), prev_area)
-                vis = (
-                    bool(prev_dock.get("visible", True))
-                    if (key == "clock" and not is_gm)
-                    else (not dock.isHidden())
-                )
+                vis = not dock.isHidden()
                 g = dock.geometry()
                 docks_out[key] = {
                     "floating": bool(dock.isFloating()),
@@ -3410,7 +3407,6 @@ if HAS_PYSIDE6:
             for key, dock, default_area in self._layout_dock_specs():
                 d_cfg = docks_dict.get(key)
                 self._apply_dock_layout(
-                    key,
                     dock,
                     d_cfg if isinstance(d_cfg, dict) else {},
                     default_area,
@@ -3420,13 +3416,7 @@ if HAS_PYSIDE6:
         def reset_window_layout(self, persist: bool = True) -> None:
             """Reset main window and all dock panels back to their default docked positions."""
             self.window_layout = default_window_layout()
-            for key, dock, default_area in self._layout_dock_specs():
-                dock.setFloating(False)
-                self.addDockWidget(self._name_to_dock_area(default_area, default_area), dock)
-                if key == "clock":
-                    dock.setVisible(bool(self.controller.chat_panel.is_gm))
-                else:
-                    dock.setVisible(True)
+            self._apply_default_dock_layout()
             self.resize(1280, 840)
             if persist and self.window_layout_path:
                 save_window_layout_file(self.window_layout_path, self.window_layout)

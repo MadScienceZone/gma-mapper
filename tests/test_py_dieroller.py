@@ -524,6 +524,29 @@ class TestPyDieRollerUI(unittest.TestCase):
                 dlg2.reject()
                 self.assertNotIn("Temp", win.settings.server_names())
 
+                # Renaming an existing server profile in the form auto-applies on OK
+                dlg3 = SettingsDialog(win.settings, win)
+                matches = dlg3.server_list.findItems("Local", Qt.MatchFlag.MatchExactly)
+                self.assertTrue(matches)
+                dlg3.server_list.setCurrentItem(matches[0])
+                dlg3.site_edit.setText("CampaignServer")
+                dlg3.accept()
+                self.assertIn("CampaignServer", win.settings.server_names())
+                self.assertNotIn("Local", win.settings.server_names())
+                self.assertEqual(win.settings.last_server(nameonly=True), "CampaignServer")
+
+                # Creating a new server profile without clicking Apply auto-applies on OK
+                dlg4 = SettingsDialog(win.settings, win)
+                dlg4._on_new_server()
+                dlg4.site_edit.setText("SecondServer")
+                dlg4.host_edit.setText("second.example.org")
+                dlg4.accept()
+                self.assertIn("SecondServer", win.settings.server_names())
+                # Keep original "Local" name for remainder of test expectations
+                win.settings.servers["Local"] = win.settings.servers.pop("CampaignServer")
+                win.settings.servers["Local"]["name"] = "Local"
+                win.settings.set_last_server("Local")
+
                 # MapService protocol dispatch updates peers, last_msgid, and chat log
                 win.service.username = "Ezren"
                 win.service.server = {"name": "Local"}

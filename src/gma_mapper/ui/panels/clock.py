@@ -790,6 +790,7 @@ if HAS_PYSIDE6:
             self.timers: dict[str, TimerRecord] = {}
             self.timer_scope: str = "mine"  # "none" | "mine" | "all"
             self.my_names: list[str] = []
+            self.is_gm: bool = False
 
             self._realtime_timer = QTimer(self)
             self._realtime_timer.setInterval(1000)
@@ -823,17 +824,19 @@ if HAS_PYSIDE6:
             self.delta_label = QLabel(f"Elapsed: {delta_string(self.calendar.relative)}", self)
             info_col.addWidget(self.delta_label)
 
-            btn_row = QHBoxLayout()
-            self.btn_plus_round = QPushButton("+1 Rd (6s)", self)
+            self.time_controls_widget = QWidget(self)
+            btn_row = QHBoxLayout(self.time_controls_widget)
+            btn_row.setContentsMargins(0, 0, 0, 0)
+            self.btn_plus_round = QPushButton("+1 Rd (6s)", self.time_controls_widget)
             self.btn_plus_round.clicked.connect(lambda: self.timeAdvanceRequested.emit(0, 1))
-            self.btn_plus_min = QPushButton("+1 Min", self)
+            self.btn_plus_min = QPushButton("+1 Min", self.time_controls_widget)
             self.btn_plus_min.clicked.connect(lambda: self.timeAdvanceRequested.emit(60, 0))
-            self.btn_plus_hr = QPushButton("+1 Hr", self)
+            self.btn_plus_hr = QPushButton("+1 Hr", self.time_controls_widget)
             self.btn_plus_hr.clicked.connect(lambda: self.timeAdvanceRequested.emit(3600, 0))
             btn_row.addWidget(self.btn_plus_round)
             btn_row.addWidget(self.btn_plus_min)
             btn_row.addWidget(self.btn_plus_hr)
-            info_col.addLayout(btn_row)
+            info_col.addWidget(self.time_controls_widget)
 
             combat_row = QHBoxLayout()
             self.btn_combat_mode = QPushButton("Combat Mode", self)
@@ -870,6 +873,17 @@ if HAS_PYSIDE6:
             self.timers_layout.setContentsMargins(4, 4, 4, 4)
             self.timers_group.setVisible(False)
             layout.addWidget(self.timers_group, 0)
+            self.set_gm_mode(False)
+
+        def set_gm_mode(self, is_gm: bool) -> None:
+            """Show GM time/turn controls only for the GM; keep read-only clock info visible."""
+            self.is_gm = bool(is_gm)
+            self.time_controls_widget.setVisible(self.is_gm)
+            self.btn_plus_round.setVisible(self.is_gm)
+            self.btn_plus_min.setVisible(self.is_gm)
+            self.btn_plus_hr.setVisible(self.is_gm)
+            self.btn_combat_mode.setVisible(self.is_gm)
+            self.btn_next_slot.setVisible(self.is_gm)
 
         def _on_realtime_tick(self) -> None:
             if self.calendar.running and not self.calendar.combat_mode:
@@ -1078,37 +1092,44 @@ if HAS_PYSIDE6:
             act_select.triggered.connect(lambda: self.slotSelected.emit(actor_name))
             menu.addAction(act_select)
 
-            act_active = QAction(f"Set {disp_name} as Active Turn", menu)
-            act_active.triggered.connect(lambda: self._set_active_slot(slot_idx, actor_name))
-            menu.addAction(act_active)
+            if self.is_gm:
+                act_active = QAction(f"Set {disp_name} as Active Turn", menu)
+                act_active.triggered.connect(lambda: self._set_active_slot(slot_idx, actor_name))
+                menu.addAction(act_active)
 
-            menu.addSeparator()
-            is_ready = bool(slot.get("IsReady") or slot.get("HasReadiedAction"))
-            act_ready = QAction("Readied Action (\u23f2)", menu)
-            act_ready.setCheckable(True)
-            act_ready.setChecked(is_ready)
-            act_ready.triggered.connect(
-                lambda checked: self._toggle_slot_flag(slot_idx, actor_name, "HasReadiedAction", bool(checked))
-            )
-            menu.addAction(act_ready)
+                menu.addSeparator()
+                is_ready = bool(slot.get("IsReady") or slot.get("HasReadiedAction"))
+                act_ready = QAction("Readied Action (\u23f2)", menu)
+                act_ready.setCheckable(True)
+                act_ready.setChecked(is_ready)
+                act_ready.triggered.connect(
+                    lambda checked: self._toggle_slot_flag(
+                        slot_idx, actor_name, "HasReadiedAction", bool(checked)
+                    )
+                )
+                menu.addAction(act_ready)
 
-            is_hold = bool(slot.get("IsHold") or slot.get("IsHolding"))
-            act_hold = QAction("Holding Initiative (\u23f8)", menu)
-            act_hold.setCheckable(True)
-            act_hold.setChecked(is_hold)
-            act_hold.triggered.connect(
-                lambda checked: self._toggle_slot_flag(slot_idx, actor_name, "IsHolding", bool(checked))
-            )
-            menu.addAction(act_hold)
+                is_hold = bool(slot.get("IsHold") or slot.get("IsHolding"))
+                act_hold = QAction("Holding Initiative (\u23f8)", menu)
+                act_hold.setCheckable(True)
+                act_hold.setChecked(is_hold)
+                act_hold.triggered.connect(
+                    lambda checked: self._toggle_slot_flag(
+                        slot_idx, actor_name, "IsHolding", bool(checked)
+                    )
+                )
+                menu.addAction(act_hold)
 
-            is_ff = bool(slot.get("FlatFooted") or slot.get("IsFlatFooted"))
-            act_ff = QAction("Flat-Footed (\u26a0)", menu)
-            act_ff.setCheckable(True)
-            act_ff.setChecked(is_ff)
-            act_ff.triggered.connect(
-                lambda checked: self._toggle_slot_flag(slot_idx, actor_name, "IsFlatFooted", bool(checked))
-            )
-            menu.addAction(act_ff)
+                is_ff = bool(slot.get("FlatFooted") or slot.get("IsFlatFooted"))
+                act_ff = QAction("Flat-Footed (\u26a0)", menu)
+                act_ff.setCheckable(True)
+                act_ff.setChecked(is_ff)
+                act_ff.triggered.connect(
+                    lambda checked: self._toggle_slot_flag(
+                        slot_idx, actor_name, "IsFlatFooted", bool(checked)
+                    )
+                )
+                menu.addAction(act_ff)
 
             menu.exec(self.slot_tree.viewport().mapToGlobal(pos))
 
@@ -1479,6 +1500,10 @@ else:
             self.timers: dict[str, TimerRecord] = {}
             self.timer_scope: str = "mine"
             self.my_names: list[str] = []
+            self.is_gm: bool = False
+
+        def set_gm_mode(self, is_gm: bool) -> None:
+            self.is_gm = bool(is_gm)
 
         def set_timer_scope(self, scope: str) -> None:
             self.timer_scope = scope

@@ -764,7 +764,7 @@ if QT_AVAILABLE:
             right_v.addLayout(form)
 
             self.apply_server_btn = QPushButton("Apply", right)
-            self.apply_server_btn.clicked.connect(self._on_apply_server)
+            self.apply_server_btn.clicked.connect(lambda _c=False: self._on_apply_server())
             right_v.addWidget(self.apply_server_btn, alignment=Qt.AlignmentFlag.AlignCenter)
             right_v.addStretch(1)
 
@@ -921,19 +921,19 @@ if QT_AVAILABLE:
             self.btn_del_server.setEnabled(False)
             self.servers_dirty = True
 
-        def _on_apply_server(self) -> None:
+        def _on_apply_server(self) -> bool:
             site = self.site_edit.text().strip()
             if not site:
                 QMessageBox.warning(self, "Can't update server", "Name required")
-                return
+                return False
             host = self.host_edit.text().strip()
             if not host:
                 QMessageBox.warning(self, "Can't update server", "Hostname required")
-                return
+                return False
             port = int(self.port_spin.value())
             username = self.login_edit.text().strip()
             password = self.password_edit.text().strip()
-            self.apply_server_entry(site, host, port, username, password)
+            return self.apply_server_entry(site, host, port, username, password)
 
         def apply_server_entry(
             self,
@@ -950,7 +950,7 @@ if QT_AVAILABLE:
                 if row >= 0 and self.server_list.item(row) is not None
                 else None
             )
-            if oldname is None and site in self.store.servers:
+            if site != oldname and site in self.store.servers:
                 QMessageBox.warning(self, "Can't update server", "Name already exists")
                 return False
 
@@ -980,7 +980,36 @@ if QT_AVAILABLE:
             self.servers_dirty = True
             return True
 
+        def _has_pending_server_edits(self) -> bool:
+            if not self.site_edit.isEnabled():
+                return False
+            site = self.site_edit.text().strip()
+            host = self.host_edit.text().strip()
+            port = int(self.port_spin.value())
+            username = self.login_edit.text().strip()
+            password = self.password_edit.text().strip()
+            row = self.server_list.currentRow()
+            if row < 0:
+                return bool(site or host or username or password)
+            item = self.server_list.item(row)
+            if item is None:
+                return False
+            oldname = item.text()
+            srv = self.store.server(oldname)
+            if srv is None:
+                return False
+            old_pw = self.store.password_decode(str(srv.get("password", "")))
+            return (
+                site != oldname
+                or host != str(srv.get("hostname", ""))
+                or port != int(srv.get("port") or DEF_PORT)
+                or username != str(srv.get("username", ""))
+                or password != old_pw
+            )
+
         def accept(self) -> None:
+            if self._has_pending_server_edits() and not self._on_apply_server():
+                return
             old_rel = self._snapshot["relfontsize"]
             if self.store.save():
                 if self.servers_dirty:

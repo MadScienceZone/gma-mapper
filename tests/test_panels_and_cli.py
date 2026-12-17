@@ -537,6 +537,8 @@ class TestPanelsAndCLI(unittest.TestCase):
         self.assertEqual(vis_ff.border_width, 4)
 
         import os
+        import tempfile
+        from pathlib import Path
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         try:
@@ -547,73 +549,100 @@ class TestPanelsAndCLI(unittest.TestCase):
             self.skipTest("PySide6 not available")
 
         _app = QApplication.instance() or QApplication([])
-        win = GMAMapperMainWindow()
-        try:
-            # Non-GM by default: GM clock_dock is hidden, toolbar Clock action opens PlayerClockWindow
-            self.assertFalse(win.controller.chat_panel.is_gm)
-            self.assertTrue(win.clock_dock.isHidden())
-            self.assertIsNone(win.controller.player_clock_window)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            win = GMAMapperMainWindow(prefs_path=Path(tmpdir) / "preferences.json")
+            try:
+                # Non-GM by default: clock_dock stays visible with clock/initiative/timers,
+                # while GM time-change controls are hidden.
+                self.assertFalse(win.controller.chat_panel.is_gm)
+                self.assertFalse(win.clock_dock.isHidden())
+                cpanel = win.controller.clock_panel
+                self.assertTrue(cpanel.time_controls_widget.isHidden())
+                self.assertTrue(cpanel.btn_plus_round.isHidden())
+                self.assertTrue(cpanel.btn_plus_min.isHidden())
+                self.assertTrue(cpanel.btn_plus_hr.isHidden())
+                self.assertTrue(cpanel.btn_combat_mode.isHidden())
+                self.assertTrue(cpanel.btn_next_slot.isHidden())
+                self.assertFalse(cpanel.btn_req_timer.isHidden())
+                self.assertFalse(cpanel.clock_widget.isHidden())
+                self.assertFalse(cpanel.slot_tree.isHidden())
 
-            win._on_toggle_clock_dock()
-            pwin = win.controller.player_clock_window
-            self.assertIsInstance(pwin, PlayerClockWindow)
-            assert pwin is not None
-            self.assertEqual(pwin.windowTitle(), "Game Clock")
-            # Player clock window is read-only: no GM control buttons
-            self.assertEqual(pwin.findChildren(QPushButton), [])
+                # Toolbar Clock action toggles clock_dock visibility for non-GM users too
+                win._on_toggle_clock_dock()
+                self.assertTrue(win.clock_dock.isHidden())
+                win._on_toggle_clock_dock()
+                self.assertFalse(win.clock_dock.isHidden())
 
-            # Live sync on CS, CO, IL, I, OA, PROGRESS (IsTimer=True)
-            win.controller.dispatch_command("CS", {"Absolute": 3661, "Relative": 12, "Running": False})
-            self.assertEqual(pwin.timedisp_label.text(), "01-ABA-4700 01:01:01.0")
-            self.assertEqual(pwin.turndisp_label.text(), "")
+                # Standalone PlayerClockWindow still opens on demand via Play -> Show Initiative Clock
+                self.assertIsNone(win.controller.player_clock_window)
+                pwin = win.show_player_clock_window()
+                self.assertIsInstance(pwin, PlayerClockWindow)
+                assert pwin is not None
+                self.assertEqual(pwin.windowTitle(), "Game Clock")
+                # Player clock window is read-only: no GM control buttons
+                self.assertEqual(pwin.findChildren(QPushButton), [])
 
-            win.controller.dispatch_command("CO", {"Enabled": True})
-            win.controller.dispatch_command("IL", {"InitiativeList": slots})
-            win.controller.dispatch_command("I", {"ActorID": "Valeros", "Slot": 1, "Rounds": 2})
-            self.assertEqual(pwin.turndisp_label.text(), "+00:12.0  2.0r")
+                # Live sync on CS, CO, IL, I, OA, PROGRESS (IsTimer=True)
+                win.controller.dispatch_command("CS", {"Absolute": 3661, "Relative": 12, "Running": False})
+                self.assertEqual(pwin.timedisp_label.text(), "01-ABA-4700 01:01:01.0")
+                self.assertEqual(pwin.turndisp_label.text(), "")
 
-            slot_texts = [lbl.text() for lbl in pwin.slots_container.findChildren(QLabel) if lbl.text()]
-            self.assertIn("Goblin #1", slot_texts)
-            self.assertIn("Valeros", slot_texts)
-            # Raw HP numbers must not be exposed in player clock slot labels
-            self.assertFalse(any("HP" in t or "32" in t for t in slot_texts))
+                win.controller.dispatch_command("CO", {"Enabled": True})
+                win.controller.dispatch_command("IL", {"InitiativeList": slots})
+                win.controller.dispatch_command("I", {"ActorID": "Valeros", "Slot": 1, "Rounds": 2})
+                self.assertEqual(pwin.turndisp_label.text(), "+00:12.0  2.0r")
 
-            win.controller.dispatch_command(
-                "PROGRESS",
-                {"OperationID": "tm1", "Title": "Haste", "Value": 5, "MaxValue": 10, "IsTimer": True, "IsDone": False},
-            )
-            self.assertFalse(pwin.timers_group.isHidden())
-            self.assertEqual(pwin.timers_layout.count(), 1)
+                slot_texts = [lbl.text() for lbl in pwin.slots_container.findChildren(QLabel) if lbl.text()]
+                self.assertIn("Goblin #1", slot_texts)
+                self.assertIn("Valeros", slot_texts)
+                # Raw HP numbers must not be exposed in player clock slot labels
+                self.assertFalse(any("HP" in t or "32" in t for t in slot_texts))
 
-            # Switching identity to GM via _on_login_successful (ProtocolSession.username) shows the GM clock_dock
-            win.net_client.session.username = "GM"
-            win._on_login_successful()
-            self.assertTrue(win.controller.chat_panel.is_gm)
-            self.assertFalse(win.clock_dock.isHidden())
-            # Toolbar Clock icon toggles GM clock_dock visibility when GM
-            win.act_open_clock_dock.trigger()
-            self.assertTrue(win.clock_dock.isHidden())
-            win.act_open_clock_dock.trigger()
-            self.assertFalse(win.clock_dock.isHidden())
-            # Toolbar Chat icon toggles chat_dock visibility
-            chat_was_hidden = win.chat_dock.isHidden()
-            win.act_open_chat_dock.trigger()
-            self.assertEqual(win.chat_dock.isHidden(), not chat_was_hidden)
-            win.act_open_chat_dock.trigger()
-            self.assertEqual(win.chat_dock.isHidden(), chat_was_hidden)
-            # Switching back to non-GM via GRANTED hides the GM clock_dock, and toolbar Clock icon toggles PlayerClockWindow
-            win.controller.dispatch_command("GRANTED", {"User": "Valeros"})
-            self.assertFalse(win.controller.chat_panel.is_gm)
-            self.assertTrue(win.clock_dock.isHidden())
-            self.assertFalse(pwin.isHidden())
-            win.act_open_clock_dock.trigger()
-            self.assertTrue(pwin.isHidden())
-            win.act_open_clock_dock.trigger()
-            self.assertFalse(pwin.isHidden())
-        finally:
-            if win.controller.player_clock_window is not None:
-                win.controller.player_clock_window.close()
-            win.close()
+                win.controller.dispatch_command(
+                    "PROGRESS",
+                    {"OperationID": "tm1", "Title": "Haste", "Value": 5, "MaxValue": 10, "IsTimer": True, "IsDone": False},
+                )
+                self.assertFalse(pwin.timers_group.isHidden())
+                self.assertEqual(pwin.timers_layout.count(), 1)
+
+                # Switching identity to GM via _on_login_successful reveals GM time/turn controls
+                win.net_client.session.username = "GM"
+                win._on_login_successful()
+                self.assertTrue(win.controller.chat_panel.is_gm)
+                self.assertFalse(win.clock_dock.isHidden())
+                self.assertFalse(cpanel.time_controls_widget.isHidden())
+                self.assertFalse(cpanel.btn_plus_round.isHidden())
+                self.assertFalse(cpanel.btn_plus_min.isHidden())
+                self.assertFalse(cpanel.btn_plus_hr.isHidden())
+                self.assertFalse(cpanel.btn_combat_mode.isHidden())
+                self.assertFalse(cpanel.btn_next_slot.isHidden())
+                # Toolbar Clock icon toggles clock_dock visibility when GM
+                win.act_open_clock_dock.trigger()
+                self.assertTrue(win.clock_dock.isHidden())
+                win.act_open_clock_dock.trigger()
+                self.assertFalse(win.clock_dock.isHidden())
+                # Toolbar Chat icon toggles chat_dock visibility
+                chat_was_hidden = win.chat_dock.isHidden()
+                win.act_open_chat_dock.trigger()
+                self.assertEqual(win.chat_dock.isHidden(), not chat_was_hidden)
+                win.act_open_chat_dock.trigger()
+                self.assertEqual(win.chat_dock.isHidden(), chat_was_hidden)
+                # Switching back to non-GM via GRANTED keeps clock_dock visible but hides time controls
+                win.controller.dispatch_command("GRANTED", {"User": "Valeros"})
+                self.assertFalse(win.controller.chat_panel.is_gm)
+                self.assertFalse(win.clock_dock.isHidden())
+                self.assertTrue(cpanel.time_controls_widget.isHidden())
+                self.assertTrue(cpanel.btn_combat_mode.isHidden())
+                self.assertTrue(cpanel.btn_next_slot.isHidden())
+                self.assertFalse(cpanel.btn_req_timer.isHidden())
+                win.act_open_clock_dock.trigger()
+                self.assertTrue(win.clock_dock.isHidden())
+                win.act_open_clock_dock.trigger()
+                self.assertFalse(win.clock_dock.isHidden())
+            finally:
+                if win.controller.player_clock_window is not None:
+                    win.controller.player_clock_window.close()
+                win.close()
 
     def test_select_aka_dialog_and_protocol_flow(self) -> None:
         import json
@@ -979,6 +1008,8 @@ class TestPanelsAndCLI(unittest.TestCase):
 
     def test_view_menu_dock_toggles(self) -> None:
         import os
+        import tempfile
+        from pathlib import Path
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         try:
@@ -989,59 +1020,65 @@ class TestPanelsAndCLI(unittest.TestCase):
             self.skipTest("PySide6 not available")
 
         _app = QApplication.instance() or QApplication([])
-        win = GMAMapperMainWindow()
-        try:
-            # Find &View menu and check dock toggleViewAction objects
-            view_menus = [
-                act.menu()
-                for act in win.menuBar().actions()
-                if act.text() == "&View" and act.menu() is not None
-            ]
-            self.assertEqual(len(view_menus), 1)
-            view_actions = view_menus[0].actions()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            win = GMAMapperMainWindow(prefs_path=Path(tmpdir) / "preferences.json")
+            try:
+                # Find &View menu and check dock toggleViewAction objects
+                view_menus = [
+                    act.menu()
+                    for act in win.menuBar().actions()
+                    if act.text() == "&View" and act.menu() is not None
+                ]
+                self.assertEqual(len(view_menus), 1)
+                view_actions = view_menus[0].actions()
 
-            self.assertIs(win.act_view_chat_dock, win.chat_dock.toggleViewAction())
-            self.assertIs(win.act_view_combat_dock, win.combat_dock.toggleViewAction())
-            self.assertIs(win.act_view_clock_dock, win.clock_dock.toggleViewAction())
-            self.assertIn(win.act_view_chat_dock, view_actions)
-            self.assertIn(win.act_view_combat_dock, view_actions)
-            self.assertIn(win.act_view_clock_dock, view_actions)
+                self.assertIs(win.act_view_chat_dock, win.chat_dock.toggleViewAction())
+                self.assertIs(win.act_view_combat_dock, win.combat_dock.toggleViewAction())
+                self.assertIs(win.act_view_clock_dock, win.clock_dock.toggleViewAction())
+                self.assertIn(win.act_view_chat_dock, view_actions)
+                self.assertIn(win.act_view_combat_dock, view_actions)
+                self.assertIn(win.act_view_clock_dock, view_actions)
 
-            # Shortcuts do not collide
-            self.assertEqual(win.act_view_chat_dock.shortcut(), QKeySequence("Alt+D"))
-            self.assertEqual(win.act_view_clock_dock.shortcut(), QKeySequence("Alt+Shift+C"))
-            self.assertEqual(win.act_show_player_clock.shortcut(), QKeySequence("Alt+C"))
+                # Shortcuts do not collide
+                self.assertEqual(win.act_view_chat_dock.shortcut(), QKeySequence("Alt+D"))
+                self.assertEqual(win.act_view_clock_dock.shortcut(), QKeySequence("Alt+Shift+C"))
+                self.assertEqual(win.act_show_player_clock.shortcut(), QKeySequence("Alt+C"))
 
-            # Toggling Chat and Combat dock actions hides and restores docks
-            win.show()
-            _app.processEvents()
-            chat_visible = not win.chat_dock.isHidden()
-            win.act_view_chat_dock.trigger()
-            self.assertEqual(win.chat_dock.isHidden(), chat_visible)
-            win.act_view_chat_dock.trigger()
-            self.assertEqual(win.chat_dock.isHidden(), not chat_visible)
+                # Toggling Chat and Combat dock actions hides and restores docks
+                win.show()
+                _app.processEvents()
+                chat_visible = not win.chat_dock.isHidden()
+                win.act_view_chat_dock.trigger()
+                self.assertEqual(win.chat_dock.isHidden(), chat_visible)
+                win.act_view_chat_dock.trigger()
+                self.assertEqual(win.chat_dock.isHidden(), not chat_visible)
 
-            combat_visible = not win.combat_dock.isHidden()
-            win.act_view_combat_dock.trigger()
-            self.assertEqual(win.combat_dock.isHidden(), combat_visible)
-            win.act_view_combat_dock.trigger()
-            self.assertEqual(win.combat_dock.isHidden(), not combat_visible)
+                combat_visible = not win.combat_dock.isHidden()
+                win.act_view_combat_dock.trigger()
+                self.assertEqual(win.combat_dock.isHidden(), combat_visible)
+                win.act_view_combat_dock.trigger()
+                self.assertEqual(win.combat_dock.isHidden(), not combat_visible)
 
-            # Non-GM: clock dock toggle is hidden & disabled
-            self.assertFalse(win.act_view_clock_dock.isVisible())
-            self.assertFalse(win.act_view_clock_dock.isEnabled())
+                # Non-GM: clock dock toggle is also visible & enabled and toggles clock_dock
+                self.assertTrue(win.act_view_clock_dock.isVisible())
+                self.assertTrue(win.act_view_clock_dock.isEnabled())
+                self.assertFalse(win.clock_dock.isHidden())
+                win.act_view_clock_dock.trigger()
+                self.assertTrue(win.clock_dock.isHidden())
+                win.act_view_clock_dock.trigger()
+                self.assertFalse(win.clock_dock.isHidden())
 
-            # GM login enables & shows clock dock toggle and allows toggling clock_dock
-            win.controller.dispatch_command("GRANTED", {"User": "GM"})
-            self.assertTrue(win.act_view_clock_dock.isVisible())
-            self.assertTrue(win.act_view_clock_dock.isEnabled())
-            self.assertFalse(win.clock_dock.isHidden())
-            win.act_view_clock_dock.trigger()
-            self.assertTrue(win.clock_dock.isHidden())
-            win.act_view_clock_dock.trigger()
-            self.assertFalse(win.clock_dock.isHidden())
-        finally:
-            win.close()
+                # GM login keeps clock dock toggle visible/enabled and allows toggling clock_dock
+                win.controller.dispatch_command("GRANTED", {"User": "GM"})
+                self.assertTrue(win.act_view_clock_dock.isVisible())
+                self.assertTrue(win.act_view_clock_dock.isEnabled())
+                self.assertFalse(win.clock_dock.isHidden())
+                win.act_view_clock_dock.trigger()
+                self.assertTrue(win.clock_dock.isHidden())
+                win.act_view_clock_dock.trigger()
+                self.assertFalse(win.clock_dock.isHidden())
+            finally:
+                win.close()
 
     def test_profile_switcher_and_help_reference_dialogs(self) -> None:
         import os
@@ -1335,6 +1372,18 @@ class TestPanelsAndCLI(unittest.TestCase):
                 win.show()
                 app.processEvents()
 
+                # Default layout stacks Chat, Combat, and Clock as tabs on the right dock area
+                for dock in (win.chat_dock, win.combat_dock, win.clock_dock):
+                    self.assertEqual(
+                        win.dockWidgetArea(dock),
+                        Qt.DockWidgetArea.RightDockWidgetArea,
+                    )
+                    self.assertFalse(dock.isHidden())
+                self.assertEqual(
+                    set(win.tabifiedDockWidgets(win.clock_dock)),
+                    {win.chat_dock, win.combat_dock},
+                )
+
                 win.resize(1440, 900)
                 win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, win.combat_dock)
                 win.combat_dock.hide()
@@ -1373,15 +1422,16 @@ class TestPanelsAndCLI(unittest.TestCase):
 
                 win2.act_reset_window_layout.trigger()
                 app.processEvents()
+                for dock in (win2.chat_dock, win2.combat_dock, win2.clock_dock):
+                    self.assertEqual(
+                        win2.dockWidgetArea(dock),
+                        Qt.DockWidgetArea.RightDockWidgetArea,
+                    )
+                    self.assertFalse(dock.isHidden())
+                    self.assertFalse(dock.isFloating())
                 self.assertEqual(
-                    win2.dockWidgetArea(win2.combat_dock),
-                    Qt.DockWidgetArea.RightDockWidgetArea,
-                )
-                self.assertFalse(win2.combat_dock.isHidden())
-                self.assertFalse(win2.chat_dock.isFloating())
-                self.assertEqual(
-                    win2.dockWidgetArea(win2.chat_dock),
-                    Qt.DockWidgetArea.BottomDockWidgetArea,
+                    set(win2.tabifiedDockWidgets(win2.clock_dock)),
+                    {win2.chat_dock, win2.combat_dock},
                 )
                 self.assertFalse(win2.window_layout["saved"])
                 self.assertFalse(load_window_layout(layout_path)["saved"])
