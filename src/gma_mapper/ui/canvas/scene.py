@@ -506,6 +506,18 @@ try:
                 self.element_types.clear()
                 self.creatures.clear()
                 self.creature_by_name.clear()
+                self.selected_mobs.clear()
+                self.active_actor_id = ""
+                self.active_target_source = ""
+                self.combat_mode = False
+                self.highlighted_element_id = ""
+                self.clear_distance_tracers()
+                for ping_items in self._active_pings.values():
+                    for p_item in ping_items:
+                        if p_item.scene() is self:
+                            self.removeItem(p_item)
+                self._active_pings.clear()
+                self.marks.clear()
                 self.refresh_targets()
                 return
             if obj_id == "E*":
@@ -935,6 +947,9 @@ except ImportError:
                 self.element_types.clear()
                 self.creatures.clear()
                 self.creature_by_name.clear()
+                self.combat_mode = False
+                self.active_actor_id = ""
+                self.marks.clear()
                 return
             self.elements.pop(obj_id, None)
             self.creatures.pop(obj_id, None)

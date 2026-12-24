@@ -66,5 +66,5 @@
 - [x] **Show Distance to Target in Hover Tooltip**: In the mousehover tooltip, show the distance to the target if a target is selected.
 
 ## 15. Main Window
-- [ ] **Clear Map When Switching Servers (`Play -> Server Profile`)**: Clear the current map state before populating the map from the newly selected server.
+- [x] **Clear Map When Switching Servers (`Play -> Server Profile`)**: Clear the current map state before populating the map from the newly selected server.
 

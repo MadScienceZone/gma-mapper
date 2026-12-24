@@ -1877,6 +1877,212 @@ class TestPanelsAndCLI(unittest.TestCase):
                 finally:
                     win.close()
 
+    def test_switch_server_profile_clears_map_and_session_state(self) -> None:
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            from PySide6.QtGui import QImage
+            from PySide6.QtWidgets import QApplication
+            from gma_mapper.core.profile import empty_server_profile
+            from gma_mapper.ui.main_window import GMAMapperMainWindow
+        except ImportError:
+            self.skipTest("PySide6 not available")
+
+        _app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_home = Path(tmpdir)
+            # Create a dummy map file and image file for stale async download epoch testing
+            stale_map_path = tmp_home / "stale.map"
+            stale_ctrl = MapperController()
+            stale_ctrl.scene.add_or_update_element(
+                "stale_rect",
+                "LS-RECT",
+                {"ID": "stale_rect", "Points": [{"X": 0.0, "Y": 0.0}, {"X": 50.0, "Y": 50.0}]},
+            )
+            stale_ctrl.save_map_file(stale_map_path)
+            stale_img_path = tmp_home / "stale.png"
+            img = QImage(4, 4, QImage.Format.Format_ARGB32)
+            img.fill(0xFFFF0000)
+            img.save(str(stale_img_path), "PNG")
+
+            with patch.object(Path, "home", return_value=tmp_home):
+                prefs = default_preferences()
+                srv_a = empty_server_profile("ServerA")
+                srv_a.update({"host": "a.example.org", "port": 2323, "username": "Valeros"})
+                srv_b = empty_server_profile("ServerB")
+                srv_b.update({"host": "b.example.org", "port": 2324, "username": "Seoni"})
+                prefs["profiles"] = [empty_server_profile("offline"), srv_a, srv_b]
+                prefs["current_profile"] = "ServerA"
+                prefs["current_server"] = "ServerA"
+
+                win = GMAMapperMainWindow(prefs=prefs)
+                try:
+                    events: list[str] = []
+                    state_at_dial: dict[str, object] = {}
+
+                    def _fake_hangup() -> None:
+                        events.append("hangup")
+
+                    def _fake_dial(**_kw: object) -> None:
+                        events.append("dial")
+                        sc = win.controller.scene
+                        state_at_dial.update(
+                            {
+                                "elements": len(sc.elements),
+                                "creatures": len(sc.creatures),
+                                "selected_mobs": len(sc.selected_mobs),
+                                "active_actor_id": sc.active_actor_id,
+                                "active_target_source": sc.active_target_source,
+                                "combat_mode": sc.combat_mode,
+                                "combatants": len(win.controller.combat_panel.combatants),
+                                "initiative_slots": len(win.controller.calendar.initiative_slots),
+                                "timers": len(win.controller.clock_panel.timers),
+                                "server_settings": dict(win.controller.server_settings),
+                                "pc_templates": dict(win.controller.pc_templates),
+                                "peer_names": list(win.controller.peer_names),
+                                "chat_entries": len(
+                                    win.controller.chat_panel.history_manager.entries
+                                ),
+                                "user_presets": len(win.controller.chat_panel.bank.user_presets),
+                                "distance_dialog": win._distance_dialog,
+                            }
+                        )
+
+                    win.net_client.hangup = _fake_hangup  # type: ignore[method-assign]
+                    win.net_client.dial = _fake_dial  # type: ignore[method-assign]
+
+                    # Populate ServerA state across map, combat, clock, chat, presets, and dialog
+                    win.controller.dispatch_command(
+                        "WORLD", {"ClientSettings": {"ImageBaseURL": "http://a.invalid"}}
+                    )
+                    win.controller.dispatch_command(
+                        "LS-RECT",
+                        {
+                            "ID": "r1",
+                            "Points": [{"X": 0.0, "Y": 0.0}, {"X": 100.0, "Y": 100.0}],
+                        },
+                    )
+                    win.controller.dispatch_command(
+                        "AC", {"ID": "pc1", "Name": "Valeros", "CreatureType": 2}
+                    )
+                    win.controller.dispatch_command(
+                        "PS",
+                        {
+                            "ID": "p1",
+                            "Name": "Valeros",
+                            "Gx": 1.0,
+                            "Gy": 1.0,
+                            "CreatureType": 2,
+                            "Targets": ["Goblin"],
+                        },
+                    )
+                    win.controller.dispatch_command(
+                        "PS",
+                        {
+                            "ID": "m1",
+                            "Name": "Goblin",
+                            "Gx": 3.0,
+                            "Gy": 1.0,
+                            "CreatureType": 1,
+                        },
+                    )
+                    win.controller.scene.selected_mobs.add("p1")
+                    win.controller.scene.active_actor_id = "p1"
+                    win.controller.scene.active_target_source = "p1"
+                    win.controller.dispatch_command("CO", {"Enabled": True})
+                    win.controller.dispatch_command(
+                        "IL",
+                        {"InitiativeList": [{"Slot": 18, "Name": "Valeros", "CurrentHP": 20}]},
+                    )
+                    win.controller.dispatch_command(
+                        "PROGRESS",
+                        {
+                            "OperationID": "tm1",
+                            "Title": "Bless",
+                            "Value": 1,
+                            "MaxValue": 10,
+                            "IsDone": False,
+                            "IsTimer": True,
+                        },
+                    )
+                    win.controller.dispatch_command(
+                        "CONN", {"PeerList": [{"User": "Alice", "AKA": ["Valeros"]}]}
+                    )
+                    win.controller.chat_panel.append_chat(
+                        {"MessageID": 10, "Origin": "Alice", "Text": "Hello A"}
+                    )
+                    win.controller.chat_panel.set_presets(
+                        [{"Name": "Slash", "DieRollSpec": "1d20+5", "Targets": []}]
+                    )
+                    self.assertEqual(len(win.controller.chat_panel.history_manager.entries), 1)
+                    win.show_distance_from_grid(0, 0)
+                    self.assertIsNotNone(win._distance_dialog)
+                    old_epoch = win._session_epoch
+
+                    # Switch to ServerB: hangup first, state fully cleared BEFORE dial
+                    self.assertTrue(win.switch_server_profile("ServerB"))
+                    self.assertEqual(events, ["hangup", "dial"])
+                    self.assertEqual(state_at_dial["elements"], 0)
+                    self.assertEqual(state_at_dial["creatures"], 0)
+                    self.assertEqual(state_at_dial["selected_mobs"], 0)
+                    self.assertEqual(state_at_dial["active_actor_id"], "")
+                    self.assertEqual(state_at_dial["active_target_source"], "")
+                    self.assertFalse(state_at_dial["combat_mode"])
+                    self.assertEqual(state_at_dial["combatants"], 0)
+                    self.assertEqual(state_at_dial["initiative_slots"], 0)
+                    self.assertEqual(state_at_dial["timers"], 0)
+                    self.assertEqual(state_at_dial["server_settings"], {})
+                    self.assertEqual(state_at_dial["pc_templates"], {})
+                    self.assertEqual(state_at_dial["peer_names"], [])
+                    self.assertEqual(state_at_dial["chat_entries"], 0)
+                    self.assertEqual(state_at_dial["user_presets"], 0)
+                    self.assertIsNone(state_at_dial["distance_dialog"])
+
+                    # Stale async completions from ServerA epoch are dropped
+                    win._on_map_downloaded(old_epoch, str(stale_map_path), False)
+                    win._on_image_downloaded(old_epoch, "stale_tex", str(stale_img_path))
+                    self.assertNotIn("stale_rect", win.controller.scene.elements)
+                    self.assertNotIn("stale_tex", win.controller.scene.pixmaps)
+
+                    # New ServerB objects populate cleanly
+                    win.controller.dispatch_command(
+                        "LS-LINE",
+                        {
+                            "ID": "b_line",
+                            "Points": [{"X": 0.0, "Y": 0.0}, {"X": 25.0, "Y": 25.0}],
+                        },
+                    )
+                    win.controller.chat_panel.append_chat(
+                        {"MessageID": 1, "Origin": "Bob", "Text": "Hello B"}
+                    )
+                    self.assertIn("b_line", win.controller.scene.elements)
+                    self.assertEqual(len(win.controller.chat_panel.history_manager.entries), 1)
+
+                    # reconnect_current_server clears map but preserves chat history
+                    events.clear()
+                    state_at_dial.clear()
+                    self.assertTrue(win.reconnect_current_server())
+                    self.assertEqual(events, ["hangup", "dial"])
+                    self.assertEqual(state_at_dial["elements"], 0)
+                    self.assertEqual(state_at_dial["chat_entries"], 1)
+
+                    # disconnect_server leaves current map intact for offline viewing/saving
+                    win.controller.dispatch_command(
+                        "LS-LINE",
+                        {
+                            "ID": "keep_line",
+                            "Points": [{"X": 5.0, "Y": 5.0}, {"X": 15.0, "Y": 15.0}],
+                        },
+                    )
+                    win.disconnect_server()
+                    self.assertIn("keep_line", win.controller.scene.elements)
+                finally:
+                    win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

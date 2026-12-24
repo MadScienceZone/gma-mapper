@@ -487,6 +487,43 @@ class MapperController:
                 removed_ids.append(oid)
         return removed_ids
 
+    def reset_server_state(self, clear_chat_and_presets: bool = True) -> None:
+        """Clear map scene, combat/clock state, and server-scoped metadata before connecting to a new server."""
+        self.scene.clear_all()
+        if hasattr(self.scene, "pixmaps"):
+            self.scene.pixmaps.clear()
+        self.combat_panel.clear_combatants()
+        self.combat_panel.set_progress("", 0, 0)
+        self.calendar.initiative_slots.clear()
+        self.calendar.current_slot = 0
+        self.calendar.combat_mode = False
+        self.calendar.ondeck_status = -1
+        self.calendar.running = False
+        if hasattr(self.clock_panel, "timers"):
+            self.clock_panel.timers.clear()
+        self.refresh_clocks()
+        self.server_settings.clear()
+        self.pc_templates.clear()
+        self.peer_names.clear()
+        self.peer_aka.clear()
+        self.peer_not_playing.clear()
+        self.my_names.clear()
+        self.local_aka.clear()
+        self.im_not_playing = False
+        self.delegates.clear()
+        self.delegate_for.clear()
+        if hasattr(self.chat_panel, "update_peer_list"):
+            self.chat_panel.update_peer_list([])
+        if self.delegates_updated_cb:
+            self.delegates_updated_cb()
+        if clear_chat_and_presets:
+            if hasattr(self.chat_panel, "clear_chat_history"):
+                self.chat_panel.clear_chat_history(target=0, do_all=True)
+            if hasattr(self.chat_panel, "set_presets"):
+                self.chat_panel.set_presets([])
+            if hasattr(self.chat_panel, "set_system_presets"):
+                self.chat_panel.set_system_presets([])
+
     def save_map_file(self, path: str | Path, meta: dict[str, Any] | None = None) -> int:
         """Serialize current scene elements and creature tokens to a `.map` file and return record count."""
         objlist: list[tuple[str, dict[str, Any]]] = []
@@ -1000,8 +1037,8 @@ if HAS_PYSIDE6:
     class GMAMapperMainWindow(QMainWindow):
         """Primary Qt6 Main Window for GMA Mapper (`QMainWindow` + `QDockWidget` panels)."""
 
-        _image_downloaded = Signal(str, str)       # (name, local_file_path)
-        _map_downloaded = Signal(str, bool)        # (local_file_path, merge)
+        _image_downloaded = Signal(int, str, str)  # (session_epoch, name, local_file_path)
+        _map_downloaded = Signal(int, str, bool)   # (session_epoch, local_file_path, merge)
         _diagnostic_event = Signal(str, str, bool) # (tag, message, auto_spawn)
 
         def __init__(
@@ -1029,6 +1066,7 @@ if HAS_PYSIDE6:
                 image_format=str(self.prefs.get("image_format", "png") or "png"),
             )
             self._download_pool = ThreadPoolExecutor(max_workers=4)
+            self._session_epoch = 0
             self._auth_prompt_pending = False
             self._chat_history_synced_for_session = False
             self._dice_presets_synced_for_session = False
@@ -1080,12 +1118,15 @@ if HAS_PYSIDE6:
             self.restore_window_layout()
 
         def _submit_image_download(self, name: str, zoom: float, file_id: str, url_base: str) -> None:
+            # Capture the current session epoch so late downloads from a previous server are discarded.
+            epoch = self._session_epoch
+
             def _worker() -> None:
                 try:
                     self.cache.curl_server = url_base
                     local_img = self.cache.fetch_image(name, zoom, file_id)
                     if local_img and Path(local_img).is_file():
-                        self._image_downloaded.emit(name, str(local_img))
+                        self._image_downloaded.emit(epoch, name, str(local_img))
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     self._diagnostic_event.emit(
                         "ERROR", f"Image download failed ({name}): {exc}", True
@@ -1094,12 +1135,15 @@ if HAS_PYSIDE6:
             self._download_pool.submit(_worker)
 
         def _submit_map_download(self, file_id: str, merge: bool, cache_only: bool, url_base: str) -> None:
+            # Capture the current session epoch so late downloads from a previous server are discarded.
+            epoch = self._session_epoch
+
             def _worker() -> None:
                 try:
                     self.cache.curl_server = url_base
                     local_map = self.cache.fetch_map_file(file_id)
                     if not cache_only and local_map and Path(local_map).is_file():
-                        self._map_downloaded.emit(str(local_map), merge)
+                        self._map_downloaded.emit(epoch, str(local_map), merge)
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     self._diagnostic_event.emit(
                         "ERROR", f"Map download failed ({file_id}): {exc}", True
@@ -1107,12 +1151,16 @@ if HAS_PYSIDE6:
 
             self._download_pool.submit(_worker)
 
-        def _on_image_downloaded(self, name: str, local_path: str) -> None:
+        def _on_image_downloaded(self, epoch: int, name: str, local_path: str) -> None:
+            if epoch != self._session_epoch:
+                return
             pm = QPixmap(local_path)
             if not pm.isNull() and hasattr(self.controller.scene, "register_pixmap"):
                 self.controller.scene.register_pixmap(name, pm)
 
-        def _on_map_downloaded(self, local_path: str, merge: bool) -> None:
+        def _on_map_downloaded(self, epoch: int, local_path: str, merge: bool) -> None:
+            if epoch != self._session_epoch:
+                return
             try:
                 self.controller.apply_loaded_map_file(local_path, merge)
             except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -2895,30 +2943,38 @@ if HAS_PYSIDE6:
             self.act_disconnect_server.triggered.connect(self.disconnect_server)
             self.server_profile_menu.addAction(self.act_disconnect_server)
 
+        def _reset_map_and_session_state(self, clear_chat_and_presets: bool = True) -> None:
+            # Bump epoch before clearing so in-flight worker completions from the prior server are ignored.
+            self._session_epoch += 1
+            self._chat_history_synced_for_session = False
+            self._dice_presets_synced_for_session = False
+            self._close_distance_dialog()
+            self.controller.reset_server_state(clear_chat_and_presets=clear_chat_and_presets)
+            self.map_view.scroll_to_grid_label("A1")
+
         def switch_server_profile(self, profile_name: str) -> bool:
-            """Switch active server profile in preferences, persist, and reconnect/hang up."""
+            """Switch active server profile in preferences, clear prior map state, persist, and reconnect."""
             old_profile = str(
                 self.prefs.get("current_profile")
                 or self.prefs.get("current_server")
                 or "offline"
             )
-            self._chat_history_synced_for_session = False
-            self._dice_presets_synced_for_session = False
-            if profile_name != old_profile:
-                if hasattr(self.controller.chat_panel, "clear_chat_history"):
-                    self.controller.chat_panel.clear_chat_history(target=0, do_all=True)
-                if hasattr(self.controller.chat_panel, "set_presets"):
-                    self.controller.chat_panel.set_presets([])
-                if hasattr(self.controller.chat_panel, "set_system_presets"):
-                    self.controller.chat_panel.set_system_presets([])
+            # Hang up first so no late packets from the previous server repopulate the cleared map.
+            self.net_client.hangup()
             self.prefs["current_profile"] = profile_name
             self.prefs["current_server"] = profile_name
+            host, port, _u, _p = self._configured_server_tuple(self.prefs)
+            if profile_name != old_profile:
+                self._reset_map_and_session_state(clear_chat_and_presets=True)
+            elif host and port:
+                self._reset_map_and_session_state(clear_chat_and_presets=False)
+            else:
+                self._chat_history_synced_for_session = False
+                self._dice_presets_synced_for_session = False
             self.controller.apply_preferences(self.prefs)
             if self.prefs_path:
                 save_preferences(self.prefs_path, self.prefs)
             self._rebuild_server_profile_menu()
-            self.net_client.hangup()
-            host, port, _u, _p = self._configured_server_tuple(self.prefs)
             if host and port:
                 self.connect_to_configured_server()
             else:
@@ -2926,16 +2982,15 @@ if HAS_PYSIDE6:
             return True
 
         def reconnect_current_server(self) -> bool:
-            """Drop any active socket and dial the currently configured server profile."""
+            """Drop any active socket, clear stale map state, and dial the currently configured server profile."""
             host, port, _u, _p = self._configured_server_tuple(self.prefs)
             if not (host and port):
                 self.statusBar().showMessage(
                     "Current profile is offline — no server configured."
                 )
                 return False
-            self._chat_history_synced_for_session = False
-            self._dice_presets_synced_for_session = False
             self.net_client.hangup()
+            self._reset_map_and_session_state(clear_chat_and_presets=False)
             self.connect_to_configured_server()
             return True
 
@@ -2984,10 +3039,10 @@ if HAS_PYSIDE6:
                     save_preferences(self.prefs_path, self.prefs)
                 new_srv = self._configured_server_tuple(self.prefs)
                 if new_srv != old_srv:
+                    self.net_client.hangup()
+                    self._reset_map_and_session_state(clear_chat_and_presets=True)
                     if new_srv[0] and new_srv[1]:
                         self.connect_to_configured_server()
-                    else:
-                        self.net_client.hangup()
 
         def _on_check_updates(self) -> None:
             dlg = UpdateCheckDialog(GMAMapperVersion, self)
