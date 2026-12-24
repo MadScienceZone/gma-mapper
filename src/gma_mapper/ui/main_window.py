@@ -2072,6 +2072,8 @@ if HAS_PYSIDE6:
             elev = int(elevation)
             if obj_id in self.controller.scene.tokens:
                 self.controller.scene.tokens[obj_id].update_data({"Elev": elev})
+                if hasattr(self.controller.scene, "refresh_targets"):
+                    self.controller.scene.refresh_targets()
             self.net_client.session.update_obj_attributes(obj_id, {"Elev": elev})
             self.controller.sync_token_to_combat_panel(obj_id)
 
@@ -2526,6 +2528,9 @@ if HAS_PYSIDE6:
         def _sync_role_ui(self) -> None:
             is_gm = bool(self.controller.chat_panel.is_gm)
             self.controller.clock_panel.set_gm_mode(is_gm)
+            self.controller.scene.is_gm = is_gm
+            if hasattr(self.controller.scene, "refresh_targets"):
+                self.controller.scene.refresh_targets()
             if hasattr(self, "act_view_clock_dock"):
                 self.act_view_clock_dock.setVisible(True)
                 self.act_view_clock_dock.setEnabled(True)

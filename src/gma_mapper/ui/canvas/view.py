@@ -1549,6 +1549,7 @@ try:
                     mods & Qt.KeyboardModifier.ControlModifier
                 ):
                     self.map_scene.active_target_source = mobs[0]
+                    self.map_scene.refresh_targets()
                     event.accept()
                     return
                 source_id = (

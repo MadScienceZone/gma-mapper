@@ -18,6 +18,7 @@ from gma_mapper.ui.canvas.aoe import (
     compute_creature_aoe_grids,
     grid_intersection_distance,
 )
+from gma_mapper.ui.dialogs.distance_dialog import compute_creature_pair_distance
 
 BASE_GRID_SCALE: float = 50.0  # 1 grid square (5 ft) = 50 scene units at zoom 1.0
 
@@ -459,7 +460,62 @@ def compute_combat_threat_arrows(
     return arrows
 
 
-def build_token_tooltip(mob_data: dict[str, Any]) -> str:
+_NAME_PREFIX_RE = re.compile(r"^\w*_")
+
+
+def _strip_name_prefix(name: str) -> str:
+    return _NAME_PREFIX_RE.sub("", str(name or ""))
+
+
+def format_target_distance(center_sq: int, nearest_sq: int, dimension: str) -> str:
+    """Format a 2D/3D target distance in feet and squares for hover tooltips."""
+    center_ft = int(center_sq) * 5
+    nearest_ft = int(nearest_sq) * 5
+    dim_suffix = ", 3D" if dimension == "3D" else ""
+    if int(center_sq) == int(nearest_sq):
+        return f"{center_ft} ft ({center_sq} sq{dim_suffix})"
+    paren = " (3D)" if dimension == "3D" else ""
+    return f"{nearest_ft} ft nearest / {center_ft} ft center{paren}"
+
+
+def _resolve_target_creature(
+    target_ref: str,
+    creatures: dict[str, dict[str, Any]],
+    is_gm: bool = True,
+) -> tuple[str, dict[str, Any]] | None:
+    """Resolve a target ID or creature name to ``(obj_id, data)``, hiding hidden creatures from non-GMs."""
+    ref = str(target_ref or "")
+    if not ref:
+        return None
+    matched: tuple[str, dict[str, Any]] | None = None
+    if ref in creatures:
+        matched = (ref, creatures[ref])
+    else:
+        for cid, cdata in creatures.items():
+            if str(cdata.get("Name", "")) == ref:
+                matched = (cid, cdata)
+                break
+        if matched is None:
+            stripped_ref = _strip_name_prefix(ref)
+            if stripped_ref:
+                for cid, cdata in creatures.items():
+                    if _strip_name_prefix(str(cdata.get("Name", ""))) == stripped_ref:
+                        matched = (cid, cdata)
+                        break
+    if matched is None:
+        return None
+    if bool(matched[1].get("Hidden", False)) and not is_gm:
+        return None
+    return matched
+
+
+def build_token_tooltip(
+    mob_data: dict[str, Any],
+    creatures: dict[str, dict[str, Any]] | None = None,
+    active_target_source_id: str = "",
+    is_gm: bool = True,
+    show_all_targets: bool = True,
+) -> str:
     """Build a detailed hover tooltip for a creature token matching `bin/mapper_legacy.tcl`."""
     name = str(mob_data.get("Name", "Unknown"))
     disp_size = creature_displayed_size(mob_data)
@@ -492,8 +548,67 @@ def build_token_tooltip(mob_data: dict[str, Any]) -> str:
             hp_line += f" [{nl} NL]"
         lines.append(hp_line)
     targets = list(mob_data.get("Targets") or [])
+    outgoing_target_ids: set[str] = set()
+    mob_id = str(mob_data.get("ID", ""))
     if targets:
-        lines.append(f"Currently targeting: {', '.join(str(t) for t in targets)}")
+        if creatures is None:
+            lines.append(f"Currently targeting: {', '.join(str(t) for t in targets)}")
+        else:
+            formatted_targets: list[str] = []
+            for tref in targets:
+                t_str = str(tref)
+                resolved = _resolve_target_creature(t_str, creatures, is_gm=is_gm)
+                if resolved is not None and resolved[0] != mob_id and resolved[1] is not mob_data:
+                    tid, tdata = resolved
+                    outgoing_target_ids.add(tid)
+                    c_sq, n_sq, dim = compute_creature_pair_distance(mob_data, tdata)
+                    formatted_targets.append(f"{t_str} — {format_target_distance(c_sq, n_sq, dim)}")
+                else:
+                    formatted_targets.append(t_str)
+            if len(formatted_targets) == 1:
+                lines.append(f"Currently targeting: {formatted_targets[0]}")
+            else:
+                lines.append("Currently targeting:")
+                for ft in formatted_targets:
+                    lines.append(f"  \u2022 {ft}")
+    if creatures is not None:
+        mob_name = str(mob_data.get("Name", "") or "")
+        stripped_mob_name = _strip_name_prefix(mob_name)
+        incoming: list[tuple[str, str, dict[str, Any]]] = []
+        for cid, cdata in creatures.items():
+            if cid == mob_id or cdata is mob_data or cid in outgoing_target_ids:
+                continue
+            if bool(cdata.get("Hidden", False)) and not is_gm:
+                continue
+            if cid != active_target_source_id and not show_all_targets:
+                continue
+            c_targets = list(cdata.get("Targets") or [])
+            if not c_targets:
+                continue
+            targets_me = False
+            for ct in c_targets:
+                ct_str = str(ct)
+                res = _resolve_target_creature(ct_str, creatures, is_gm=True)
+                if res is not None and (
+                    (mob_id and res[0] == mob_id) or res[1] is mob_data
+                ):
+                    targets_me = True
+                    break
+                if res is None and mob_name and (
+                    ct_str == mob_name or _strip_name_prefix(ct_str) == stripped_mob_name
+                ):
+                    targets_me = True
+                    break
+            if targets_me:
+                raw_name = str(cdata.get("Name") or cid)
+                src_label = _strip_name_prefix(raw_name) or raw_name
+                incoming.append((cid, src_label, cdata))
+        incoming.sort(
+            key=lambda item: (0 if item[0] == active_target_source_id else 1, item[1].lower())
+        )
+        for _sid, src_label, sdata in incoming:
+            c_sq, n_sq, dim = compute_creature_pair_distance(sdata, mob_data)
+            lines.append(f"Distance from {src_label}: {format_target_distance(c_sq, n_sq, dim)}")
     return "\n".join(lines)
 
 
@@ -942,6 +1057,26 @@ try:
         def gy(self) -> float:
             return float(self.data.get("Gy", self.data.get("GY", 0.0)))
 
+        def refresh_tooltip(self) -> str:
+            sc = self.scene()
+            if sc is not None and hasattr(sc, "creatures"):
+                creatures_map = {cid: tok.data for cid, tok in sc.creatures.items()}
+                src_id = (
+                    getattr(sc, "active_target_source", "")
+                    or getattr(sc, "active_actor_id", "")
+                )
+                tip = build_token_tooltip(
+                    self.data,
+                    creatures=creatures_map,
+                    active_target_source_id=src_id,
+                    is_gm=bool(getattr(sc, "is_gm", True)),
+                    show_all_targets=bool(getattr(sc, "show_all_targets", True)),
+                )
+            else:
+                tip = build_token_tooltip(self.data)
+            self.setToolTip(tip)
+            return tip
+
         def sync_position(self) -> None:
             gx = self.gx
             gy = self.gy
@@ -952,7 +1087,7 @@ try:
                 self.setOpacity(0.55)
             else:
                 self.setOpacity(1.0)
-            self.setToolTip(build_token_tooltip(self.data))
+            self.refresh_tooltip()
 
         _sync_position = sync_position
 

@@ -43,8 +43,10 @@ from gma_mapper.ui.canvas.items import (
     creature_threat_boxes,
     elevation_badge_font_size,
     elevation_badge_style,
+    format_target_distance,
     resolve_condition_markers,
 )
+from gma_mapper.ui.dialogs.distance_dialog import compute_creature_pair_distance
 from gma_mapper.ui.canvas.scene import (
     BattleMapScene,
     grid_coord_label,
@@ -709,6 +711,129 @@ class TestCanvasHelpers(unittest.TestCase):
                 alpha, color_hex = _corner_hex()
                 self.assertEqual(alpha, 255)
                 self.assertEqual(color_hex, expected_hex)
+        except ImportError:
+            pass
+
+    def test_hover_tooltip_target_distance(self) -> None:
+        src = {
+            "ID": "p1",
+            "Name": "01_Valeros",
+            "Gx": 0.0,
+            "Gy": 0.0,
+            "Size": "M",
+            "Elev": 0,
+            "Targets": ["Goblin #1"],
+        }
+        gob = {
+            "ID": "m1",
+            "Name": "Goblin #1",
+            "Gx": 3.0,
+            "Gy": 0.0,
+            "Size": "M",
+            "Elev": 0,
+        }
+        ogre = {
+            "ID": "m2",
+            "Name": "Ogre",
+            "Gx": 3.0,
+            "Gy": 0.0,
+            "Size": "L",
+            "Elev": 0,
+        }
+        wyv = {
+            "ID": "m3",
+            "Name": "Wyvern",
+            "Gx": 3.0,
+            "Gy": 0.0,
+            "Size": "M",
+            "Elev": 20,
+        }
+        hidden_gob = {
+            "ID": "m4",
+            "Name": "Assassin",
+            "Gx": 2.0,
+            "Gy": 0.0,
+            "Size": "M",
+            "Elev": 0,
+            "Hidden": True,
+        }
+
+        # Pure distance + formatting checks
+        self.assertEqual(compute_creature_pair_distance(src, gob), (3, 3, "2D"))
+        self.assertEqual(format_target_distance(3, 3, "2D"), "15 ft (3 sq)")
+        self.assertEqual(compute_creature_pair_distance(src, wyv), (5, 5, "3D"))
+        self.assertEqual(format_target_distance(5, 5, "3D"), "25 ft (5 sq, 3D)")
+        # Large Ogre occupying (3,0)-(4,1): nearest cell (3,0) is 3 sq (15 ft), center (4,1) is ~4 sq (20 ft)
+        c_sq, n_sq, dim = compute_creature_pair_distance(src, ogre)
+        self.assertEqual(dim, "2D")
+        self.assertLess(n_sq, c_sq)
+        self.assertEqual(
+            format_target_distance(c_sq, n_sq, dim),
+            f"{n_sq * 5} ft nearest / {c_sq * 5} ft center",
+        )
+
+        # Backwards compatibility: single-arg call has no distance
+        tip_single_arg = build_token_tooltip(src)
+        self.assertIn("Currently targeting: Goblin #1", tip_single_arg)
+        self.assertNotIn("ft", tip_single_arg)
+
+        # No target selected -> no distance line
+        no_target_tip = build_token_tooltip(gob, creatures={"p1": dict(src, Targets=[]), "m1": gob})
+        self.assertNotIn("Distance from", no_target_tip)
+        self.assertNotIn("Currently targeting", no_target_tip)
+
+        # Single 2D target: both attacker and target tooltips show distance
+        cmap = {"p1": src, "m1": gob, "m2": ogre, "m3": wyv, "m4": hidden_gob}
+        src_tip = build_token_tooltip(src, creatures=cmap, active_target_source_id="p1")
+        self.assertIn("Currently targeting: Goblin #1 — 15 ft (3 sq)", src_tip)
+        gob_tip = build_token_tooltip(gob, creatures=cmap, active_target_source_id="p1")
+        self.assertIn("Distance from Valeros: 15 ft (3 sq)", gob_tip)
+
+        # Reciprocal targeting does not duplicate the pair as an incoming "Distance from" line
+        gob_recip = dict(gob, Targets=["01_Valeros"])
+        recip_map = {"p1": src, "m1": gob_recip}
+        src_recip_tip = build_token_tooltip(src, creatures=recip_map, active_target_source_id="p1")
+        self.assertIn("Currently targeting: Goblin #1 — 15 ft (3 sq)", src_recip_tip)
+        self.assertNotIn("Distance from Goblin #1", src_recip_tip)
+
+        # Multiple targets including 3D and Large creature
+        multi_src = dict(src, Targets=["Ogre", "Wyvern"])
+        multi_tip = build_token_tooltip(multi_src, creatures=cmap, active_target_source_id="p1")
+        self.assertIn("Currently targeting:\n", multi_tip)
+        self.assertIn(f"Ogre — {n_sq * 5} ft nearest / {c_sq * 5} ft center", multi_tip)
+        self.assertIn("Wyvern — 25 ft (5 sq, 3D)", multi_tip)
+
+        # Hidden target distance is withheld for non-GM players, visible to GM
+        hid_src = dict(src, Targets=["Assassin"])
+        hid_map = {"p1": hid_src, "m4": hidden_gob}
+        player_tip = build_token_tooltip(hid_src, creatures=hid_map, is_gm=False)
+        self.assertIn("Currently targeting: Assassin", player_tip)
+        self.assertNotIn("10 ft", player_tip)
+        gm_tip = build_token_tooltip(hid_src, creatures=hid_map, is_gm=True)
+        self.assertIn("Currently targeting: Assassin — 10 ft (2 sq)", gm_tip)
+
+        # Headless Qt BattleMapScene live refresh on move, elevation change, and clear targets
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            _app = QApplication.instance() or QApplication([])
+            scene = BattleMapScene()
+            s_tok = scene.place_someone(dict(src))
+            d_tok = scene.place_someone(dict(gob))
+            self.assertIn("Currently targeting: Goblin #1 — 15 ft (3 sq)", s_tok.toolTip())
+            self.assertIn("Distance from Valeros: 15 ft (3 sq)", d_tok.toolTip())
+
+            scene.move_object("m1", 6.0, 0.0)
+            self.assertIn("Currently targeting: Goblin #1 — 30 ft (6 sq)", s_tok.toolTip())
+            self.assertIn("Distance from Valeros: 30 ft (6 sq)", d_tok.toolTip())
+
+            scene.update_object_attributes("m1", {"Elev": 40})
+            self.assertIn("Currently targeting: Goblin #1 — 50 ft (10 sq, 3D)", s_tok.toolTip())
+            self.assertIn("Distance from Valeros: 50 ft (10 sq, 3D)", d_tok.toolTip())
+
+            scene.update_object_attributes("p1", {"Targets": []})
+            self.assertNotIn("Currently targeting", s_tok.toolTip())
+            self.assertNotIn("Distance from", d_tok.toolTip())
         except ImportError:
             pass
 

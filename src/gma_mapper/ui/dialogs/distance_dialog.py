@@ -191,6 +191,30 @@ def compute_distances_from_grid(
     return rows
 
 
+def compute_creature_pair_distance(
+    src_data: dict[str, Any],
+    dst_data: dict[str, Any],
+) -> tuple[int, int, str]:
+    """Compute ``(center_sq, nearest_sq, dimension)`` between two creatures matching `DistanceFromMob`."""
+    sgx, sgy, ssize, selev = _creature_gx_gy_size_elev(src_data)
+    tgx, tgy, tsize, telev = _creature_gx_gy_size_elev(dst_data)
+    src_grid_cx = float(int(math.floor(sgx + ssize * 0.5))) + 0.5
+    src_grid_cy = float(int(math.floor(sgy + ssize * 0.5))) + 0.5
+    center_sq = _distance_3d(
+        src_grid_cx, src_grid_cy, selev, tgx + tsize * 0.5, tgy + tsize * 0.5, telev
+    )
+    dimension = "2D" if telev == selev else "3D"
+    src_cells = occupied_grid_cells(sgx, sgy, ssize)
+    dst_cells = occupied_grid_cells(tgx, tgy, tsize)
+    best_d = -1
+    for sx, sy in src_cells:
+        for tx, ty in dst_cells:
+            d = _distance_3d(sx, sy, selev, tx, ty, telev)
+            if best_d < 0 or d < best_d:
+                best_d = d
+    return (center_sq, max(0, best_d), dimension)
+
+
 def compute_distances_from_mob(
     mob_id: str,
     creatures: dict[str, dict[str, Any]],

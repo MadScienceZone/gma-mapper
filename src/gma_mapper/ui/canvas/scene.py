@@ -178,6 +178,7 @@ try:
         QGraphicsEllipseItem,
         QGraphicsPolygonItem,
         QGraphicsScene,
+        QGraphicsSceneHelpEvent,
     )
 
     class BattleMapScene(QGraphicsScene):
@@ -199,6 +200,7 @@ try:
             self.show_grid: bool = True
             self.show_health_stats: bool = True
             self.show_all_targets: bool = True
+            self.is_gm: bool = True
             self.creature_grid_snap: str = "nil"
             self.dark_mode: bool = False
             self.combat_mode: bool = False
@@ -677,6 +679,16 @@ try:
                     line.setZValue(2_000_000_010)
                     self._target_lines.append(line)
 
+            # 3. Refresh token hover tooltips so targeting distances stay current
+            for tok in self.creatures.values():
+                tok.refresh_tooltip()
+
+        def helpEvent(self, event: QGraphicsSceneHelpEvent) -> None:
+            for item in self.items(event.scenePos()):
+                if isinstance(item, CreatureTokenItem):
+                    item.refresh_tooltip()
+            super().helpEvent(event)
+
         def flash_mark(self, x: float, y: float) -> None:
             """Draw a contracting 15-step red-on-black bullseye ping at scene coordinates `(x, y)` (`start_ping_marker`)."""
             key = (float(x), float(y))
@@ -842,6 +854,7 @@ except ImportError:
             self.creature_by_name: dict[str, str] = {}
             self.combat_mode: bool = False
             self.active_actor_id: str = ""
+            self.is_gm: bool = True
             self.tag_history: list[str] = []
             self.marks: list[tuple[float, float]] = []
 

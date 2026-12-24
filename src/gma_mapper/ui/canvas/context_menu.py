@@ -767,10 +767,13 @@ try:
                     break
 
         if is_single:
+            def _set_target_source(_c: bool = False, mid: str = mob_ids[0]) -> None:
+                scene.active_target_source = mid
+                if hasattr(scene, "refresh_targets"):
+                    scene.refresh_targets()
+
             act_set_src = menu.addAction(f"Set {display_name} as Target Source")
-            act_set_src.triggered.connect(
-                lambda _c=False, mid=mob_ids[0]: setattr(scene, "active_target_source", mid)
-            )
+            act_set_src.triggered.connect(_set_target_source)
 
         if source_tok is not None:
             cur_targets = list(source_tok.data.get("Targets") or [])
