@@ -5334,12 +5334,16 @@ proc StartObj {w x y} {
 				Layer $layer \
 			]
 
-			global CurrentStampTile TILE_SET TILE_ANIMATION
+			global CurrentStampTile ClockDisplay TILE_SET TILE_ANIMATION
 			if {[llength $CurrentStampTile] == 0} {
 				SelectTile $x $y
 			}
 			if {[llength $CurrentStampTile] > 0} {
-				set iid [lindex $CurrentStampTile 0]
+				# The tile may have been selected before the map was zoomed.
+				set tile_name [lindex $CurrentStampTile 1]
+				set iid [FindImage $tile_name $zoom]
+				set CurrentStampTile [list $iid $tile_name $zoom]
+				set ClockDisplay $CurrentStampTile
 				if {[info exists TILE_SET($iid)]} {
 					$canvas create image [SnapCoord $x] [SnapCoord $y] -anchor nw -image $TILE_SET($iid) -tags "tiles obj$OBJ_CURRENT"
 				} elseif {[info exists TILE_ANIMATION($iid,frames)]} {
