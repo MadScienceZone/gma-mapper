@@ -8486,40 +8486,12 @@ proc DebugMarker {title cmd dcmd} {
 
 proc NearestCreatureGridToPoint {Gx Gy Gz_ft MobID} {
 	global iscale MOBdata
-	set distance -1
-	set nearX 0
-	set nearY 0
-	lassign [MOBCenterPoint $MobID] Mx My Mr
-	set MGx0 [expr ($Mx-$Mr)/$iscale]
-	set MGx1 [expr ($Mx+$Mr)/$iscale]
-	set MGy0 [expr ($My-$Mr)/$iscale]
-	set MGy1 [expr ($My+$Mr)/$iscale]
-	set Cx [expr $Gx + 0.5]
-	set Cy [expr $Gy + 0.5]
-	set Mz_ft [dict get $MOBdata($MobID) Elev]
-
-	for {set x $MGx0} {$x < $MGx1} {set x [expr $x + 1.0]} {
-		for {set y $MGy0} {$y < $MGy1} {set y [expr $y + 1.0]} {
-			set d [expr round(sqrt(pow($Cx-($x+.5),2) + pow($Cy-($y+.5),2) + pow(($Gz_ft/5.0)-($Mz_ft/5.0),2)))]
-#			DebugMarker "Measured Distance" "
-#				global canvas
-#				.dm.text insert end \"distance ($Cx,$Cy,$Gz_ft)-($x+.5,$y+.5,$Mz_ft) $d\nnear ([expr int($x)],[expr int($y)]) [LetterLabel [expr int($x)]]$y\n\"
-#				\$canvas create line [expr $Cx*$iscale] [expr $Cy*$iscale] [expr ($x+.5)*$iscale] [expr ($y+.5)*$iscale] -fill green -width 5 -tags DMDM
-#			" "
-#				global canvas
-#				\$canvas delete DMDM
-#			"
-#
-			if {$distance < 0 || $d < $distance} {
-				set distance [expr int($d)]
-				set nearX [expr int($x)]
-				set nearY [expr int($y)]
-			}
-		}
-	}
-	if {$distance < 0} {
+	set from [list {*}[GridXYToCenterPoint $Gx $Gy] [expr {$iscale/2.0}]]
+	set pair [NearestGridPair $from [MOBCenterPoint $MobID] $iscale $Gz_ft [dict get $MOBdata($MobID) Elev]]
+	if {$pair eq {}} {
 		return [list 0 0 0 {ERROR}]
 	}
+	lassign $pair distance _ _ nearX nearY
 	return [list $distance $nearX $nearY "[LetterLabel $nearX]$nearY"]
 }
 
@@ -8682,14 +8654,11 @@ proc DistanceFromMob {MobID} {
 	global MOBdata canvas
 	global iscale is_GM
 	global _preferences colortheme
-	lassign [MOBCenterPoint $MobID] MobX MobY MobR
+	set from [MOBCenterPoint $MobID]
+	lassign $from MobX MobY
 	set Cx [expr int($MobX/$iscale)]
 	set Cy [expr int($MobY/$iscale)]
 	set z_ft [dict get $MOBdata($MobID) Elev]
-	set MGx0 [expr ($MobX-$MobR)/$iscale]
-	set MGx1 [expr ($MobX+$MobR)/$iscale]
-	set MGy0 [expr ($MobY-$MobR)/$iscale]
-	set MGy1 [expr ($MobY+$MobR)/$iscale]
 
 	if {[dict get $MOBdata($MobID) Hidden] && !$is_GM} {
 		return
@@ -8724,38 +8693,15 @@ proc DistanceFromMob {MobID} {
 		set centerdist($target) [DistanceToTarget3D $Cx $Cy $z_ft $target]
 		set dimension($target) [expr [dict get $MOBdata($target) Elev] == $z_ft ? {{2D}} : {{3D}}]
 		set namelen [expr max($namelen, [string length $name($target)])]
-		$canvas create line $MobX $MobY {*}[lrange [MOBCenterPoint $target] 0 1] \
+		set to [MOBCenterPoint $target]
+		$canvas create line $MobX $MobY {*}[lrange $to 0 1] \
 			-fill yellow -width 5 -tags distanceTracer -arrow last -arrowshape [list 15 18 8]
 
-		# Now iterate over all the grids occupied by this creature to see what the closest distance
-		# is between ANY grid of this creature and ANY grid of the target.
-		set distance -1
-		lassign [MOBCenterPoint $target] Tx Ty Tr
-		set TGx0 [expr ($Tx-$Tr)/$iscale]
-		set TGx1 [expr ($Tx+$Tr)/$iscale]
-		set TGy0 [expr ($Ty-$Tr)/$iscale]
-		set TGy1 [expr ($Ty+$Tr)/$iscale]
-		set Tz_ft [dict get $MOBdata($target) Elev]
-		for {set x $MGx0} {$x < $MGx1} {set x [expr $x + 1.0]} {
-			for {set y $MGy0} {$y < $MGy1} {set y [expr $y + 1.0]} {
-				for {set tx $TGx0} {$tx < $TGx1} {set tx [expr $tx + 1.0]} {
-					for {set ty $TGy0} {$ty < $TGy1} {set ty [expr $ty + 1.0]} {
-						set d [expr round(sqrt(pow($x-$tx,2) + pow($y-$ty,2) + pow(($z_ft/5.0)-($Tz_ft/5.0),2)))]
-
-						if {$distance < 0 || $d < $distance} {
-							set distance [expr int($d)]
-							set nearX [expr int($x)]
-							set nearY [expr int($y)]
-							set nearTX [expr int($tx)]
-							set nearTY [expr int($ty)]
-						}
-					}
-				}
-			}
-		}
-		if {$distance < 0} {
+		set pair [NearestGridPair $from $to $iscale $z_ft [dict get $MOBdata($target) Elev]]
+		if {$pair eq {}} {
 			DEBUG 0 "Unable to calculate the distance between $MobID and $target"
 		} else {
+			lassign $pair distance nearX nearY nearTX nearTY
 			set nearest($target) [list $distance $nearTX $nearTY "[LetterLabel $nearTX]$nearTY"]
 			$canvas create rect [expr $nearX*$iscale] [expr $nearY*$iscale] \
 				            [expr ($nearX+1)*$iscale] [expr ($nearY+1)*$iscale] \

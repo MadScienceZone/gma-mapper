@@ -10,6 +10,57 @@
 #                                                                                      #
 ########################################################################################
 
+# List the occupied squares and their offsets from the center-to-center arrow.
+# The cross product scales perpendicular distance by the same arrow length
+# for every square, so there's no need to divide (even for coincident centers).
+proc SightLineGrids {center scale dx dy} {
+	lassign $center cx cy r
+	set grids {}
+	set x0 [expr {($cx-$r)/$scale}]
+	set y0 [expr {($cy-$r)/$scale}]
+	set x1 [expr {($cx+$r)/$scale}]
+	set y1 [expr {($cy+$r)/$scale}]
+	for {set x $x0} {$x < $x1} {set x [expr {$x+1.0}]} {
+		for {set y $y0} {$y < $y1} {set y [expr {$y+1.0}]} {
+			set offset [expr {($x+0.5-$cx/$scale)*$dy - ($y+0.5-$cy/$scale)*$dx}]
+			lappend grids $x $y [expr {$offset*$offset}]
+		}
+	}
+	return $grids
+}
+
+# Return {distance fromX fromY toX toY} in grid units. Both endpoints
+# are {centerX centerY radius} in pixels, as returned by MOBCenterPoint.
+proc NearestGridPair {from to scale fromZ_ft toZ_ft} {
+	lassign $from ax ay
+	lassign $to bx by
+	set dx [expr {$bx-$ax}]
+	set dy [expr {$by-$ay}]
+	set dz [expr {$fromZ_ft/5.0 - $toZ_ft/5.0}]
+	set scale [expr {double($scale)}]
+	set sources [SightLineGrids $from $scale $dx $dy]
+	set targets [SightLineGrids $to $scale $dx $dy]
+	set best {}
+	set distance -1
+	foreach {x y fromOffset} $sources {
+		foreach {tx ty toOffset} $targets {
+			set d2 [expr {($x-$tx)**2 + ($y-$ty)**2 + $dz**2}]
+			set d [expr {round(sqrt($d2))}]
+			# Break rounded distance ties by alignment at both ends, then
+			# by actual distance if several pairs are equally well aligned.
+			set offset [expr {$fromOffset + $toOffset}]
+			if {$distance < 0 || $d < $distance || ($d == $distance &&
+				($offset < $bestOffset || ($offset == $bestOffset && $d2 < $bestD2)))} {
+				set distance $d
+				set bestOffset $offset
+				set bestD2 $d2
+				set best [list $d [expr {int($x)}] [expr {int($y)}] [expr {int($tx)}] [expr {int($ty)}]]
+			}
+		}
+	}
+	return $best
+}
+
 proc CreatureSizeParams {size_code} {
 	if {[regexp {^\s*([FDTSMLHGCfdtsmlhgc])(\d+)?(?:->(\d+))?(?:=(\d+))?(?::.*)?\s*$} $size_code _ category nat ext sz]} {
 		if {$nat ne {}} {set nat [expr int($nat/5)]}
